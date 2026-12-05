@@ -8,7 +8,7 @@ var gameMenuModel: LauncherModel?   // the settings screen's model (Launcher.swi
 
 // Front ends supply DM_GAME_MENU_TEXT in this order. Keep each position stable for older front ends.
 enum GameMenuText: Int, CaseIterable {
-    case moreSettings, controllerLayout, tap, fixedSetting, screenshot
+    case moreSettings, controllerLayout, tap, fixedSetting, screenshot, editTouchControls
 
     var english: String {
         switch self {
@@ -17,6 +17,7 @@ enum GameMenuText: Int, CaseIterable {
         case .tap: return "Tap"
         case .fixedSetting: return "Set in env.txt"
         case .screenshot: return "Take Screenshot"
+        case .editTouchControls: return "Edit Touch Controls"
         }
     }
 
@@ -43,11 +44,15 @@ private func gameMenuItems() -> [UIMenuElement] {
         UIAction(title: names[l], state: dm_pad_layout() == l ? .on : .off) { _ in dm_pad_layout_set(Int32(l)) }
     }
     let layout = UIMenu(title: GameMenuText.controllerLayout.text, options: .singleSelection, children: layouts)   // a choice's value shows in its submenu: a subtitle would make each row two lines
+    var controls: [UIMenuElement] = [layout]
+    if dm_touch_edit_offered() {   // a profile with a custom touch layout (touch_controls), in the 2D layout: move, resize and fade the controls (DmGamepad.m)
+        controls.append(UIAction(title: GameMenuText.editTouchControls.text, image: UIImage(systemName: "hand.draw")) { _ in dm_touch_edit_begin() })
+    }
     var items: [UIMenuElement] = []
     var placed = false
     if let m = gameMenuModel {
         for section in m.sections {
-            var rows: [UIMenuElement] = section == "Controls" ? [layout] : []
+            var rows: [UIMenuElement] = section == "Controls" ? controls : []
             if section == "Controls" { placed = true }
             for s in m.rows(in: section) where dm_setting_live(s.env, nil) {
                 if s.kind == "choice" || s.kind == "toggle" {
@@ -59,7 +64,7 @@ private func gameMenuItems() -> [UIMenuElement] {
             if !rows.isEmpty { items.append(UIMenu(options: .displayInline, children: rows)) }
         }
     }
-    if !placed { items.insert(UIMenu(options: .displayInline, children: [layout]), at: 0) }
+    if !placed { items.insert(UIMenu(options: .displayInline, children: controls), at: 0) }
     if PrewarmUpload.available {
         let upload = UIAction(title: PrewarmUpload.label, state: PrewarmUpload.enabled ? .on : .off) { _ in
             PrewarmUpload.setEnabled(!PrewarmUpload.enabled)
