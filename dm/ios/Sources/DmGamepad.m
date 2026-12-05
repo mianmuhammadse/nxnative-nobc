@@ -5,8 +5,8 @@
 //   Tap (touch): no control but the menu button, every other touch goes to the game's local touch viewport; offered only while the game is in handheld mode, the only one in which it reads the touch screen (Balatro, played by touch).
 //   2D (simple): top corners ZL above L (one column), ZR above R likewise, teardrops with the tip toward the screen corner; − and + side by side at the top centre; the left stick in the bottom-left corner (fixed ring, tilt measured from the ring centre, small dead zone);
 //     the A (right) B (bottom) X (top) Y (left) diamond in the bottom-right corner, sliding a finger between keys switches keys. Each bottom corner holds a single control, so it sits close in (reaching halfway into the side safe-area inset).
-//   2D with the profile's touch_controls rows (Well Dweller): the custom touch layout, every control a circle with its action's icon, a floating left stick, and Edit Touch Controls in the
-//     in-game menu to move, resize and fade each control (see "Custom touch layout" below).
+//   Arranging (Edit Touch Controls in the in-game menu, every game, 2D and 3D): the controls move and resize in groups (ZL + L, ZR + R, −, +, the left stick, the diamond; in 3D also
+//     the D-pad, L3, R3), with one opacity for all and a floating or fixed left stick; kept per layout and orientation (see "Arranging the controls" below).
 //   3D (full, Pro Controller style): everything in 2D (left stick and diamond keep their place and size), plus a D-pad (inward of and below the left stick, 8-way), a right stick that is not drawn
 //     (a touch landing in the right third of the screen on no control holds it: centred where it lands, the centre dragged along once the finger passes the stick radius) and L3 / R3 (small round keys in the top row, inward of ZL / ZR).
 //     Breath of the Wild crouches with L3 and uses the scope with R3; 3D World and Breath of the Wild turn the camera with the right stick.
@@ -226,48 +226,12 @@ typedef NS_ENUM(NSInteger, DmMenuMode) { DmMenuModeDim = 0, DmMenuModeFade = 1, 
 static const int k_btns[] = {B_ZL, B_L, B_ZR, B_R, B_MINUS, B_PLUS, B_LS, B_RS};   // keys locked at touch-down (L3 / R3 only in the 3D layout)
 static NSString *const k_layout_key = @"DmPadLayout";   // NSUserDefaults: 0 = 2D, 1 = 3D, 2 = Tap (DM_GAME_PAD_LAYOUT's numbers)
 static NSString *const k_menu_position_key = @"DmMenuPosition";
-
-// ---- Custom touch layout (the profile's touch_controls rows, dm/games/README.md; the 2D layout only) ----
-// Each listed control shows its action's icon (an SF Symbol) instead of a letter, keys without a row are hidden, and the player can move, resize and fade every control: Edit touch
-// controls in the in-game menu (drag a control to place it, a Size slider for the selected one, an Opacity slider, a floating or fixed stick, Reset to default). The left stick floats by
-// default: a touch landing in the left half of the controls on no other control centres the stick there, and the centre follows a finger past the ring. A combo row (LDown+Y) is a key
-// of its own that presses its keys and stick direction together. Kept per orientation in NSUserDefaults (each game is its own app): DmTouchLayout.L / DmTouchLayout.P map each row's
-// control to "x,y,scale" (x,y fractions of the safe area; x = -9: only the size changed), with DmTouchOpacity and DmTouchFloating; DM_SAVED_CHOICES=0 ignores them
-#ifndef DM_GAME_TOUCH_N
-#define DM_GAME_TOUCH_N 0
-#define DM_GAME_TOUCH_CONTROLS {{0}}
-#endif
-typedef struct { const char *ctl, *name, *symbol; float x, y, scale; } dm_touch_row;
-static const dm_touch_row k_touch_rows[] = DM_GAME_TOUCH_CONTROLS;
-enum { CT_STICK = B_N, CT_COMBO0, CT_COMBOS = 4, CT_N = CT_COMBO0 + CT_COMBOS };   // custom controls: the keys (B_A..B_MINUS), the left stick, the combos
-typedef struct { BOOL mapped; const char *ctl, *name, *symbol; CGFloat x, y, scale; uint64_t mask; int dx, dy; } ct_info;
-static ct_info g_ct[CT_N];
-static const CGFloat K_CT_BTN_R = 26;   // custom layout: radius of a key outside the diamond (in u, before its scale)
-static NSString *const k_ct_opacity_key = @"DmTouchOpacity", *const k_ct_floating_key = @"DmTouchFloating";
-static void ct_parse(void) {
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{
-        static const struct { const char *n; int b; } keys[] = {{"A", B_A}, {"B", B_B}, {"X", B_X}, {"Y", B_Y}, {"L", B_L}, {"R", B_R}, {"ZL", B_ZL}, {"ZR", B_ZR}, {"Plus", B_PLUS}, {"Minus", B_MINUS}};
-        int combos = 0;
-        for (int i = 0; i < DM_GAME_TOUCH_N; i++) {
-            const dm_touch_row *r = &k_touch_rows[i];
-            if (!r->ctl) continue;
-            int id = -1, dx = 0, dy = 0, n = 0; uint64_t mask = 0;
-            if (!strcmp(r->ctl, "LStick")) id = CT_STICK;
-            else {
-                char buf[64]; snprintf(buf, sizeof buf, "%s", r->ctl);
-                for (char *save = NULL, *t = strtok_r(buf, "+", &save); t; t = strtok_r(NULL, "+", &save), n++) {
-                    if (!strcmp(t, "LUp")) dy = 1; else if (!strcmp(t, "LDown")) dy = -1; else if (!strcmp(t, "LLeft")) dx = -1; else if (!strcmp(t, "LRight")) dx = 1;
-                    else for (size_t k = 0; k < sizeof keys / sizeof *keys; k++) if (!strcmp(t, keys[k].n)) { mask |= 1ull << keys[k].b; if (n == 0) id = keys[k].b; }
-                }
-                if (n != 1 || dx || dy) { if (combos >= CT_COMBOS) continue; id = CT_COMBO0 + combos++; }   // game.py refuses a fifth
-            }
-            if (id < 0) continue;
-            g_ct[id] = (ct_info){YES, r->ctl, r->name, r->symbol, r->x, r->y, r->scale > 0 ? r->scale : 1, mask, dx, dy};
-        }
-        if (DM_GAME_TOUCH_N > 0 && !g_ct[CT_STICK].mapped) g_ct[CT_STICK] = (ct_info){YES, "LStick", "Move", "", -1, -1, 1, 0, 0, 0};   // the stick stays without a row
-    });
-}
+// Arranging the controls: groups that move and resize as one (G_DPAD, G_L3 and G_R3 only in 3D); their names in the saved value
+enum { G_FACE, G_STICK, G_DPAD, G_LSHOULDER, G_RSHOULDER, G_MINUS, G_PLUS, G_L3, G_R3, G_N };
+static NSString *const k_group_names[G_N] = {@"face", @"stick", @"dpad", @"zl", @"zr", @"minus", @"plus", @"l3", @"r3"};
+static NSString *const k_touch_opacity_key = @"DmTouchOpacity", *const k_touch_floating_key = @"DmTouchFloating";
+static NSString *k_arrangement_keys(int i) { static NSString *const k[] = {@"DmTouchLayout.2d.L", @"DmTouchLayout.3d.L", @"DmTouchLayout.2d.P", @"DmTouchLayout.3d.P"}; return k[i]; }
+static BOOL saved_choices_ignored(void) { const char *e = getenv("DM_SAVED_CHOICES"); return e && !strcmp(e, "0"); }
 int dm_opmode(void);   // hle_oe.c: 0 = handheld
 
 @interface DmGamepad : UIView
@@ -320,21 +284,18 @@ static int cp_handle_key(GCKeyCode code, BOOL pressed);   // Controller applet p
     NSHashTable<id> *_textEditing;                 // active UITextField / UITextView editors; weak so a deallocated field never sticks editing on
     DmLayout _layout;
     UITouch *_game[16];                            // touches on the game's touch screen by finger slot
-    // custom touch layout (touch_controls)
-    BOOL _custom;                                  // the profile has rows and the 2D layout is current
-    BOOL _floating;                                // the left stick floats (centred where the thumb lands)
-    CGFloat _opacity;                              // 0.2 (faint) .. 1 (as drawn by default) .. 3 (bolder fills and lines)
-    UIColor *_cIdle, *_cOn, *_cLine, *_cRing, *_cText;   // the colours at that opacity
+    // arranging the controls
+    BOOL _floating;                                // the left stick floats: centred where a touch on no other control lands in the left half
     CGPoint _lCentre;                              // the floating stick's centre while held
-    BOOL _ovLoaded, _ovPortrait, _ovSet[CT_N];     // the saved positions of the orientation loaded
-    CGPoint _ovPos[CT_N]; CGFloat _ovScale[CT_N];
-    CAShapeLayer *_combo[CT_COMBOS];               // combo keys
-    CALayer *_icon[CT_N]; CGFloat _iconPt[CT_N]; CGSize _iconSize[CT_N];
-    unsigned _comboOn;                             // combos held
-    BOOL _editing;                                 // Edit touch controls
-    int _sel; UITouch *_selTouch; CGPoint _selGrab;   // the selected control, the touch dragging it and its offset from the touch
-    CAShapeLayer *_selRing;
-    UIView *_editBar; UISlider *_sizeSlider, *_opacitySlider; UISegmentedControl *_stickSeg;
+    CGFloat _opacity;                              // of every control, 0.2 to 1
+    NSString *_gKey;                               // the saved arrangement loaded (layout and orientation)
+    BOOL _gSet[G_N]; CGPoint _gPos[G_N]; CGFloat _gScale[G_N];   // moved groups: centre as fractions of the safe area; size
+    BOOL _editing;                                 // Edit Touch Controls
+    int _sel; UITouch *_selTouch; CGPoint _selGrab; CGFloat _pinchFrom;   // the selected group, the touch dragging it, its offset from the touch, its size when a pinch began
+    CAShapeLayer *_boxes, *_selBox;                // dashed outlines of the groups and of the selected one
+    UIView *_editBar; UISlider *_sizeSlider, *_opacitySlider; UILabel *_sizeValue, *_opacityValue; UISegmentedControl *_layoutSeg, *_stickSeg;
+    UIPinchGestureRecognizer *_pinch;
+    NSDictionary *_editUndo; int _editUndoLayout;  // what Cancel restores
 }
 
 static UIColor *k_idle, *k_on, *k_line, *k_ringFill, *k_text, *k_textOn;
@@ -389,20 +350,20 @@ static BOOL parseMenuPosition(NSString *value, CGPoint *out) {
             _key[b] = shape(_controls);
             if (names[b]) _label[b] = label(_key[b], names[b]);   // the D-pad arms carry no label
         }
-        for (int i = 0; i < CT_COMBOS; i++) _combo[i] = shape(_controls);
-        _controls.allowsGroupOpacity = NO;   // the opacity setting fades each layer on its own: no off-screen pass for the full-screen layer
-        _selRing = [CAShapeLayer layer]; _selRing.fillColor = nil; _selRing.strokeColor = UIColor.systemYellowColor.CGColor; _selRing.lineWidth = 2.5; _selRing.lineDashPattern = @[@6, @4]; _selRing.hidden = YES;
-        [self.layer addSublayer:_selRing];
+        _controls.allowsGroupOpacity = NO; _controls.opacity = _opacity;   // the opacity fades each layer on its own: no off-screen pass for the full-screen layer
+        _boxes = [CAShapeLayer layer]; _boxes.fillColor = nil; _boxes.strokeColor = [UIColor colorWithWhite:1 alpha:0.9].CGColor; _boxes.lineWidth = 2; _boxes.lineDashPattern = @[@7, @5]; _boxes.hidden = YES;
+        _selBox = [CAShapeLayer layer]; _selBox.fillColor = [UIColor colorWithRed:1 green:0.8 blue:0.2 alpha:0.12].CGColor; _selBox.strokeColor = UIColor.systemYellowColor.CGColor; _selBox.lineWidth = 2.5; _selBox.lineDashPattern = @[@7, @5]; _selBox.hidden = YES;
+        [self.layer addSublayer:_boxes]; [self.layer addSublayer:_selBox];
         _menu = [DmMenuButton buttonWithType:UIButtonTypeCustom];
         _menu.backgroundColor = k_idle; _menu.layer.borderColor = k_line.CGColor; _menu.layer.borderWidth = 1.5;
         _menu.layer.shadowColor = UIColor.blackColor.CGColor; _menu.layer.shadowOpacity = 0.2; _menu.layer.shadowRadius = 3; _menu.layer.shadowOffset = CGSizeMake(0, 1);
         _menu.tintColor = k_text; _menu.accessibilityLabel = @"Menu";
         const char *ignoreSaved = getenv("DM_SAVED_CHOICES");
         CGPoint savedPos = CGPointZero;
-        _opacity = 1; _floating = YES; _sel = -1;
-        if (!ignoreSaved || strcmp(ignoreSaved, "0")) {
-            NSNumber *o = [NSUserDefaults.standardUserDefaults objectForKey:k_ct_opacity_key], *fl = [NSUserDefaults.standardUserDefaults objectForKey:k_ct_floating_key];
-            if ([o isKindOfClass:NSNumber.class] && o.doubleValue >= 0.2 && o.doubleValue <= 3) _opacity = o.doubleValue;
+        _opacity = 1; _sel = -1;
+        if (!saved_choices_ignored()) {
+            NSNumber *o = [NSUserDefaults.standardUserDefaults objectForKey:k_touch_opacity_key], *fl = [NSUserDefaults.standardUserDefaults objectForKey:k_touch_floating_key];
+            if ([o isKindOfClass:NSNumber.class] && o.doubleValue >= 0.2 && o.doubleValue <= 1) _opacity = o.doubleValue;
             if ([fl isKindOfClass:NSNumber.class]) _floating = fl.boolValue;
         }
         if ((!ignoreSaved || strcmp(ignoreSaved, "0")) && parseMenuPosition([NSUserDefaults.standardUserDefaults stringForKey:k_menu_position_key], &savedPos)) {
@@ -453,19 +414,11 @@ static BOOL parseMenuPosition(NSString *value, CGPoint *out) {
     [NSNotificationCenter.defaultCenter removeObserver:self];
 }
 - (void)applyLayout {   // show / hide the controls for the current layout
-    ct_parse();
-    _custom = DM_GAME_TOUCH_N > 0 && !_full && !_tap;
-    if (!_custom && _editing) [self editEnd];
     [CATransaction begin]; [CATransaction setDisableActions:YES];
-    for (int b = 0; b < B_N; b++) {
-        _key[b].hidden = _tap || (fullOnly(b) && !_full) || (_custom && !g_ct[b].mapped);
-        _label[b].hidden = _custom && g_ct[b].symbol && g_ct[b].symbol[0];
-        _icon[b].hidden = !_custom;
-    }
-    for (int i = 0; i < CT_COMBOS; i++) _combo[i].hidden = !_custom || !g_ct[CT_COMBO0 + i].mapped;
+    for (int b = 0; b < B_N; b++) _key[b].hidden = _tap || (fullOnly(b) && !_full);
     _ring.hidden = _knob.hidden = _tap;
     [CATransaction commit];
-    [self ctColors];
+    if (_tap) [self editEnd];
 }
 - (int)padLayout { return _tap ? 2 : _full ? 1 : 0; }
 - (void)setPadLayout:(int)l {   // the in-game menu's pick: release every touch first (no key stays held), save, lay out again
@@ -520,49 +473,70 @@ static CGPoint side(CGRect s, int right, CGFloat dx, CGFloat y) { return CGPoint
     return CGPointMake(CGRectGetMinX(s) + s.size.width * (right ? 0.72 : 0.28),
                        CGRectGetMinY(s) + s.size.height * 0.58);
 }
-- (CGPoint)faceCenter { CGRect s = self.corner; CGFloat u = self.u;
+// The built-in places (in points, before the player's arrangement), then the arranged ones every other method uses: a group keeps its shape and
+// moves as one, scaled about its own centre (see "Arranging the controls" below)
+- (CGPoint)faceCenterBase { CGRect s = self.corner; CGFloat u = self.u;
     if (self.portraitControls) return [self portraitThumbCenter:YES];
-    CGFloat edge = _layout.separated ? self.faceGap + self.faceHitR : 0;
+    CGFloat edge = _layout.separated ? K_FACE_GAP * u + MAX(K_FACE_R * u * 1.25, 22) : 0;
     return side(s, 1, MAX(K_FACE_X * u, edge), CGRectGetMaxY(s) - MAX(K_PAD_Y * u, edge)); }
-- (CGFloat)faceGap { return K_FACE_GAP * self.u; }
-- (CGFloat)faceR { return K_FACE_R * self.u; }
-- (CGFloat)faceHitR { return MAX(self.faceR * 1.25, _layout.separated ? 22 : 0); }
-- (CGPoint)facePos:(int)b { return _custom ? [self ctCenter:b] : [self diamondPos:b]; }
-- (CGPoint)diamondPos:(int)b { CGPoint c = self.faceCenter; CGFloat g = self.faceGap;
-    switch (b) { case B_A: return CGPointMake(c.x + g, c.y); case B_B: return CGPointMake(c.x, c.y + g); case B_X: return CGPointMake(c.x, c.y - g); default: return CGPointMake(c.x - g, c.y); } }
-- (CGPoint)stickHome { return _custom ? [self ctCenter:CT_STICK] : self.stickHomeDefault; }
-- (CGPoint)stickHomeDefault {
+- (CGPoint)stickHomeBase {
     if (self.portraitControls) {
         CGPoint p = [self portraitThumbCenter:NO];
-        if (_full) p.x -= self.dpadR + 6 * self.u;
+        if (_full) p.x -= K_DPAD_R * self.u + 6 * self.u;
         return p;
     }
     CGRect s = self.corner;
     return side(s, 0, K_STICK_X * self.u, CGRectGetMaxY(s) - K_PAD_Y * self.u);
 }
-- (CGPoint)stickCentre:(int)i { return i ? _rCentre : _custom && _floating && _stick[0] ? _lCentre : self.stickHome; }
-- (CGFloat)stickR:(int)i { return i ? K_RSTICK_R * self.u : _custom ? [self ctR:CT_STICK] : K_STICK_R * self.u; }
-- (BOOL)inRightArea:(CGPoint)p { CGRect b = _layout.controls; return p.x >= CGRectGetMaxX(b) - b.size.width * K_RSWIPE; }
-- (CGPoint)dpadCenter {
+- (CGPoint)dpadCenterBase {
     if (self.portraitControls) {
         CGPoint p = [self portraitThumbCenter:NO];
-        p.x += [self stickR:0] + 6 * self.u;
+        p.x += K_STICK_R * self.u + 6 * self.u;
         return p;
     }
     CGRect s = self.corner; CGFloat u = self.u;
     return side(s, 0, K_LOW_X * u, CGRectGetMaxY(s) - K_LOW_Y * u);
 }
-- (CGFloat)dpadR { return K_DPAD_R * self.u; }
-static BOOL isDrop(int b) { return b == B_ZL || b == B_L || b == B_ZR || b == B_R; }
-static BOOL isClick(int b) { return b == B_LS || b == B_RS; }
-- (CGPoint)dropCenter:(int)b { CGRect s = self.safe; CGFloat u = self.u; BOOL z = b == B_ZL || b == B_ZR;
+- (CGPoint)dropCenterBase:(int)b { CGRect s = self.safe; CGFloat u = self.u; BOOL z = b == B_ZL || b == B_ZR;
     CGFloat edge = _layout.separated ? 22 : 0;
     return side(s, b == B_ZR || b == B_R, MAX((z ? K_ZL_X : K_L_X) * u, edge), CGRectGetMinY(s) + MAX((z ? K_ZL_Y : K_L_Y) * u, edge)); }
-- (CGFloat)dropR:(int)b { return (b == B_ZL || b == B_ZR ? K_ZL_R : K_L_R) * self.u; }
-- (CGPoint)clickCenter:(int)b { CGRect s = self.safe; CGFloat u = self.u; CGFloat edge = _layout.separated ? 22 : 0;
+- (CGPoint)clickCenterBase:(int)b { CGRect s = self.safe; CGFloat u = self.u; CGFloat edge = _layout.separated ? 22 : 0;
     return side(s, b == B_RS, MAX(K_CLICK_X * u, edge), CGRectGetMinY(s) + MAX(K_ZL_Y * u, edge)); }
-- (CGRect)pillRect:(int)b { CGRect s = self.safe; CGFloat u = self.u, w = K_PILL_W * u, h = K_PILL_H * u;
-    CGPoint c = CGPointMake(CGRectGetMidX(s) + (b == B_PLUS ? K_PILL_DX : -K_PILL_DX) * u, CGRectGetMinY(s) + MAX(K_PILL_Y * u, _layout.separated ? 14 : 0));   // − on the left, + on the right
+- (CGPoint)pillCenterBase:(int)b { CGRect s = self.safe; CGFloat u = self.u;   // − on the left, + on the right
+    return CGPointMake(CGRectGetMidX(s) + (b == B_PLUS ? K_PILL_DX : -K_PILL_DX) * u, CGRectGetMinY(s) + MAX(K_PILL_Y * u, _layout.separated ? 14 : 0)); }
+
+- (CGPoint)faceCenter { return [self groupAnchor:G_FACE]; }
+- (CGFloat)faceGap { return K_FACE_GAP * self.u * [self groupScale:G_FACE]; }
+- (CGFloat)faceR { return K_FACE_R * self.u * [self groupScale:G_FACE]; }
+- (CGFloat)faceHitR { return MAX(self.faceR * 1.25, _layout.separated ? 22 : 0); }
+- (CGPoint)facePos:(int)b { CGPoint c = self.faceCenter; CGFloat g = self.faceGap;
+    switch (b) { case B_A: return CGPointMake(c.x + g, c.y); case B_B: return CGPointMake(c.x, c.y + g); case B_X: return CGPointMake(c.x, c.y - g); default: return CGPointMake(c.x - g, c.y); } }
+- (CGPoint)stickHome { return [self groupAnchor:G_STICK]; }
+- (CGPoint)stickCentre:(int)i { return i ? _rCentre : _floating && _stick[0] ? _lCentre : self.stickHome; }
+- (CGFloat)stickR:(int)i { return i ? K_RSTICK_R * self.u : K_STICK_R * self.u * [self groupScale:G_STICK]; }
+- (BOOL)inRightArea:(CGPoint)p { CGRect b = _layout.controls; return p.x >= CGRectGetMaxX(b) - b.size.width * K_RSWIPE; }
+- (BOOL)floatZone:(CGPoint)p { return p.x < CGRectGetMidX(_layout.controls); }   // where a touch on no control takes the floating stick
+- (CGPoint)dpadCenter { return [self groupAnchor:G_DPAD]; }
+- (CGFloat)dpadR { return K_DPAD_R * self.u * [self groupScale:G_DPAD]; }
+static BOOL isDrop(int b) { return b == B_ZL || b == B_L || b == B_ZR || b == B_R; }
+static BOOL isClick(int b) { return b == B_LS || b == B_RS; }
+static int groupOf(int b) {   // the group a key moves with
+    switch (b) {
+        case B_A: case B_B: case B_X: case B_Y: return G_FACE;
+        case B_ZL: case B_L: return G_LSHOULDER;
+        case B_ZR: case B_R: return G_RSHOULDER;
+        case B_MINUS: return G_MINUS;
+        case B_PLUS: return G_PLUS;
+        case B_LS: return G_L3;
+        case B_RS: return G_R3;
+        default: return G_DPAD;
+    }
+}
+- (CGPoint)dropCenter:(int)b { return [self groupMap:groupOf(b) point:[self dropCenterBase:b]]; }
+- (CGFloat)dropR:(int)b { return (b == B_ZL || b == B_ZR ? K_ZL_R : K_L_R) * self.u * [self groupScale:groupOf(b)]; }
+- (CGPoint)clickCenter:(int)b { return [self groupAnchor:groupOf(b)]; }
+- (CGFloat)clickR:(int)b { return K_CLICK_R * self.u * [self groupScale:groupOf(b)]; }
+- (CGRect)pillRect:(int)b { CGFloat k = self.u * [self groupScale:groupOf(b)], w = K_PILL_W * k, h = K_PILL_H * k; CGPoint c = [self groupAnchor:groupOf(b)];
     return CGRectMake(c.x - w / 2, c.y - h / 2, w, h); }
 - (CGPoint)defaultMenuCenter { CGRect s = self.safe; return CGPointMake(CGRectGetMidX(s), CGRectGetMinY(s) + MAX(K_PILL_Y * self.u, _layout.separated ? 14 : 0)); }
 - (CGFloat)menuHitRadius { return MAX(K_MENU_R * self.u * 1.6, 22); }
@@ -575,97 +549,77 @@ static BOOL isClick(int b) { return b == B_LS || b == B_RS; }
 
 static CGFloat dist(CGPoint a, CGPoint b) { return hypot(a.x - b.x, a.y - b.y); }
 
-// ---- Custom touch layout: geometry and saved positions ----
-- (BOOL)ctPortrait { return self.bounds.size.height > self.bounds.size.width; }
-- (CGRect)ctArea { CGRect s = self.safe; return CGRectIsNull(s) || CGRectIsEmpty(s) ? self.bounds : s; }
-static BOOL ct_saved_ignored(void) { const char *e = getenv("DM_SAVED_CHOICES"); return e && !strcmp(e, "0"); }
-- (NSString *)ctKey { return self.ctPortrait ? @"DmTouchLayout.P" : @"DmTouchLayout.L"; }
-- (void)ctLoad {   // the saved positions and sizes of the current orientation
-    _ovLoaded = YES; _ovPortrait = self.ctPortrait;
-    for (int c = 0; c < CT_N; c++) { _ovSet[c] = NO; _ovScale[c] = g_ct[c].scale > 0 ? g_ct[c].scale : 1; }
-    if (ct_saved_ignored()) return;
-    NSDictionary *d = [NSUserDefaults.standardUserDefaults dictionaryForKey:self.ctKey];
-    for (int c = 0; c < CT_N; c++) {
-        if (!g_ct[c].mapped) continue;
-        NSString *v = d[@(g_ct[c].ctl)]; double x, y, sc;
-        if (![v isKindOfClass:NSString.class] || sscanf(v.UTF8String, "%lf,%lf,%lf", &x, &y, &sc) != 3 || !isfinite(x) || !isfinite(y) || !isfinite(sc)) continue;
-        if (x >= -0.5 && x <= 1.5 && y >= -0.5 && y <= 1.5) { _ovPos[c] = CGPointMake(x, y); _ovSet[c] = YES; }
-        if (sc >= 0.5 && sc <= 2) _ovScale[c] = sc;
+// ---- Arranging the controls ----
+// Each group keeps its built-in shape and is moved and scaled as one about its own centre. The arrangement is kept per layout (2D, 3D) and orientation in
+// NSUserDefaults (each game is its own app, so per game): DmTouchLayout.<2d|3d>.<L|P> maps a group's name to "x,y,size" (its centre as fractions of the safe area,
+// x = -9 when only the size changed), with DmTouchOpacity and DmTouchFloating for every layout; DM_SAVED_CHOICES=0 ignores them. A group placed so that it
+// would leave the screen is pushed back in
+- (BOOL)groupShown:(int)g { return !_tap && (_full || (g != G_DPAD && g != G_L3 && g != G_R3)); }
+- (NSString *)groupKey { return k_arrangement_keys((_full ? 1 : 0) + (self.bounds.size.height > self.bounds.size.width ? 2 : 0)); }
+- (void)groupLoad {
+    _gKey = self.groupKey;
+    for (int g = 0; g < G_N; g++) { _gSet[g] = NO; _gScale[g] = 1; }
+    if (saved_choices_ignored()) return;
+    NSDictionary *d = [NSUserDefaults.standardUserDefaults dictionaryForKey:_gKey];
+    for (int g = 0; g < G_N; g++) {
+        NSString *v = d[k_group_names[g]]; double x, y, k;
+        if (![v isKindOfClass:NSString.class] || sscanf(v.UTF8String, "%lf,%lf,%lf", &x, &y, &k) != 3 || !isfinite(x) || !isfinite(y) || !isfinite(k)) continue;
+        if (x >= -0.5 && x <= 1.5 && y >= -0.5 && y <= 1.5) { _gPos[g] = CGPointMake(x, y); _gSet[g] = YES; }
+        if (k >= 0.5 && k <= 2) _gScale[g] = k;
     }
 }
-- (void)ctEnsure { if (!_ovLoaded || _ovPortrait != self.ctPortrait) [self ctLoad]; }
-- (void)ctSave {
-    if (ct_saved_ignored()) return;
+- (void)groupEnsure { if (![_gKey isEqualToString:self.groupKey]) [self groupLoad]; }
+- (void)groupSave {
+    if (saved_choices_ignored()) return;
+    [self groupEnsure];
     NSMutableDictionary *d = [NSMutableDictionary dictionary];
-    for (int c = 0; c < CT_N; c++) {
-        CGFloat def = g_ct[c].scale > 0 ? g_ct[c].scale : 1;
-        if (!g_ct[c].mapped || (!_ovSet[c] && fabs(_ovScale[c] - def) < 1e-3)) continue;
-        d[@(g_ct[c].ctl)] = [NSString stringWithFormat:@"%.4f,%.4f,%.3f", _ovSet[c] ? _ovPos[c].x : -9, _ovSet[c] ? _ovPos[c].y : -9, _ovScale[c]];
-    }
+    for (int g = 0; g < G_N; g++) if (_gSet[g] || fabs(_gScale[g] - 1) > 1e-3)
+        d[k_group_names[g]] = [NSString stringWithFormat:@"%.4f,%.4f,%.3f", _gSet[g] ? _gPos[g].x : -9, _gSet[g] ? _gPos[g].y : -9, _gScale[g]];
     NSUserDefaults *ud = NSUserDefaults.standardUserDefaults;
-    if (d.count) [ud setObject:d forKey:self.ctKey]; else [ud removeObjectForKey:self.ctKey];
-    [ud setObject:@(_opacity) forKey:k_ct_opacity_key]; [ud setObject:@(_floating) forKey:k_ct_floating_key];
+    if (d.count) [ud setObject:d forKey:_gKey]; else [ud removeObjectForKey:_gKey];
+    [ud setObject:@(_opacity) forKey:k_touch_opacity_key]; [ud setObject:@(_floating) forKey:k_touch_floating_key];
 }
-- (CGFloat)ctR:(int)c {
-    [self ctEnsure];
-    CGFloat base = c <= B_Y ? K_FACE_R : c == CT_STICK ? K_STICK_R : K_CT_BTN_R;
-    return base * self.u * _ovScale[c];
-}
-- (CGPoint)ctDefault:(int)c {   // the profile's landscape position, else where the 2D layout puts the key
-    CGRect a = self.ctArea;
-    if (!self.ctPortrait && !_layout.separated && g_ct[c].x >= 0) return CGPointMake(a.origin.x + g_ct[c].x * a.size.width, a.origin.y + g_ct[c].y * a.size.height);
-    if (c <= B_Y) return [self diamondPos:c];
-    if (c == CT_STICK) return self.stickHomeDefault;
-    if (isDrop(c)) return [self dropCenter:c];
-    if (c == B_PLUS || c == B_MINUS) { CGRect r = [self pillRect:c]; return CGPointMake(CGRectGetMidX(r), CGRectGetMidY(r)); }
-    int n = 0; while (n < CT_COMBOS && g_ct[CT_COMBO0 + n].mapped) n++;
-    return CGPointMake(CGRectGetMidX(a) + (c - CT_COMBO0 - (n - 1) / 2.0) * 64 * self.u, CGRectGetMaxY(a) - 40 * self.u);   // a combo without a position: a row at the bottom centre
-}
-- (CGPoint)ctCenter:(int)c {   // kept whole on screen
-    [self ctEnsure];
-    CGRect a = self.ctArea;
-    CGPoint p = _ovSet[c] ? CGPointMake(a.origin.x + _ovPos[c].x * a.size.width, a.origin.y + _ovPos[c].y * a.size.height) : [self ctDefault:c];
-    CGRect b = self.bounds; CGFloat m = MIN([self ctR:c] + 2, MIN(b.size.width, b.size.height) / 2);
-    return CGPointMake(MIN(MAX(p.x, CGRectGetMinX(b) + m), CGRectGetMaxX(b) - m), MIN(MAX(p.y, CGRectGetMinY(b) + m), CGRectGetMaxY(b) - m));
-}
-- (CGFloat)faceGrab:(CGPoint)p {   // the diamond's distance / grab radius (<= 1 takes the touch)
-    if (!_custom) return dist(p, self.faceCenter) / (self.faceGap + MAX(self.faceR * 1.6, self.faceHitR));
-    CGFloat best = CGFLOAT_MAX;
-    for (int b = B_A; b <= B_Y; b++) if (g_ct[b].mapped) best = MIN(best, dist(p, [self ctCenter:b]) / MAX([self ctR:b] * 1.6, 22));
-    return best;
-}
-- (BOOL)floatZone:(CGPoint)p { return p.x < CGRectGetMidX(_layout.controls); }   // where a touch on no other control takes the floating stick
-- (void)ctColors {   // the colours at the opacity setting (the standard layout keeps its own)
-    CGFloat o = _custom ? _opacity : 1, k = MAX(o, 1);
-    _controls.opacity = MIN(o, 1);
-    _cIdle = [UIColor colorWithWhite:1 alpha:MIN(0.14 * k, 0.5)]; _cOn = [UIColor colorWithWhite:1 alpha:MIN(0.45 * k, 0.8)];
-    _cLine = [UIColor colorWithWhite:1 alpha:MIN(0.38 * k, 0.9)]; _cRing = [UIColor colorWithWhite:1 alpha:MIN(0.06 * k, 0.25)]; _cText = [UIColor colorWithWhite:1 alpha:MIN(0.6 * k, 1)];
-    UIColor *line = _custom ? _cLine : k_line;
-    [CATransaction begin]; [CATransaction setDisableActions:YES];
-    for (int b = 0; b < B_N; b++) _key[b].strokeColor = line.CGColor;
-    for (int i = 0; i < CT_COMBOS; i++) _combo[i].strokeColor = line.CGColor;
-    _ring.strokeColor = _knob.strokeColor = line.CGColor; _ring.fillColor = (_custom ? _cRing : k_ringFill).CGColor;
-    ((CAShapeLayer *)_knob.sublayers.firstObject).strokeColor = line.CGColor;
-    [CATransaction commit];
-    [self refresh];
-}
-- (void)placeIcon:(int)c parent:(CALayer *)parent at:(CGPoint)p radius:(CGFloat)r {   // the action's SF Symbol, as a mask over a coloured layer (a press only swaps the colour)
-    if (!g_ct[c].symbol || !g_ct[c].symbol[0]) return;
-    CALayer *ic = _icon[c];
-    if (!ic) { ic = [CALayer layer]; ic.mask = [CALayer layer]; ic.backgroundColor = _cText.CGColor; _icon[c] = ic; [parent addSublayer:ic]; }
-    CGFloat pt = round(r * 0.78), scale = MAX(self.traitCollection.displayScale, 1);
-    if (_iconPt[c] != pt || ic.mask.contentsScale != scale) {
-        _iconPt[c] = pt;
-        UIImageSymbolConfiguration *cfg = [UIImageSymbolConfiguration configurationWithPointSize:pt weight:UIImageSymbolWeightBold];
-        UIImage *img = [UIImage systemImageNamed:@(g_ct[c].symbol) withConfiguration:cfg] ?: [UIImage systemImageNamed:@"circle.fill" withConfiguration:cfg];
-        UIGraphicsImageRendererFormat *f = [UIGraphicsImageRendererFormat preferredFormat]; f.scale = scale;
-        UIImage *flat = [[[UIGraphicsImageRenderer alloc] initWithSize:img.size format:f] imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
-            (void)ctx; [[img imageWithTintColor:UIColor.blackColor renderingMode:UIImageRenderingModeAlwaysOriginal] drawAtPoint:CGPointZero];
-        }];
-        ic.mask.contents = (__bridge id)flat.CGImage; ic.mask.contentsScale = scale; _iconSize[c] = img.size;
+- (CGFloat)groupScale:(int)g { [self groupEnsure]; return _gScale[g]; }
+- (CGRect)groupArea { CGRect s = self.safe; return CGRectIsNull(s) || CGRectIsEmpty(s) ? self.bounds : s; }
+- (CGPoint)groupBase:(int)g {   // the group's built-in centre
+    switch (g) {
+        case G_FACE: return self.faceCenterBase;
+        case G_STICK: return self.stickHomeBase;
+        case G_DPAD: return self.dpadCenterBase;
+        case G_LSHOULDER: case G_RSHOULDER: { int z = g == G_LSHOULDER ? B_ZL : B_ZR, l = g == G_LSHOULDER ? B_L : B_R; CGPoint a = [self dropCenterBase:z], b = [self dropCenterBase:l];
+            return CGPointMake((a.x + b.x) / 2, (a.y + b.y) / 2); }
+        case G_MINUS: return [self pillCenterBase:B_MINUS];
+        case G_PLUS: return [self pillCenterBase:B_PLUS];
+        default: return [self clickCenterBase:g == G_L3 ? B_LS : B_RS];
     }
-    CGSize z = _iconSize[c];
-    ic.frame = CGRectMake(p.x - z.width / 2, p.y - z.height / 2, z.width, z.height); ic.mask.frame = ic.bounds;
+}
+- (CGSize)groupHalf:(int)g {   // half the group's size around its centre, at its built-in size
+    CGFloat u = self.u;
+    switch (g) {
+        case G_FACE: return CGSizeMake((K_FACE_GAP + K_FACE_R) * u, (K_FACE_GAP + K_FACE_R) * u);
+        case G_STICK: return CGSizeMake(K_STICK_R * u, K_STICK_R * u);
+        case G_DPAD: return CGSizeMake(K_DPAD_R * u, K_DPAD_R * u);
+        case G_LSHOULDER: case G_RSHOULDER: { CGFloat r = MAX(K_ZL_R, K_L_R) * u * K_DROP_TIP, dy = fabs([self dropCenterBase:B_ZL].y - [self dropCenterBase:B_L].y) / 2;
+            return CGSizeMake(r, dy + r); }
+        case G_MINUS: case G_PLUS: return CGSizeMake(K_PILL_W * u / 2, K_PILL_H * u / 2);
+        default: return CGSizeMake(K_CLICK_R * u, K_CLICK_R * u);
+    }
+}
+- (CGPoint)groupAnchor:(int)g {   // the group's arranged centre
+    [self groupEnsure];
+    if (!_gSet[g]) return [self groupBase:g];
+    CGRect a = self.groupArea, b = self.bounds;
+    CGPoint p = CGPointMake(a.origin.x + _gPos[g].x * a.size.width, a.origin.y + _gPos[g].y * a.size.height);
+    CGSize h = [self groupHalf:g]; CGFloat k = _gScale[g], hx = MIN(h.width * k, b.size.width / 2), hy = MIN(h.height * k, b.size.height / 2);
+    return CGPointMake(MIN(MAX(p.x, CGRectGetMinX(b) + hx), CGRectGetMaxX(b) - hx), MIN(MAX(p.y, CGRectGetMinY(b) + hy), CGRectGetMaxY(b) - hy));
+}
+- (CGPoint)groupMap:(int)g point:(CGPoint)p {   // a point of the group's built-in shape, arranged
+    CGPoint b = [self groupBase:g], a = [self groupAnchor:g]; CGFloat k = [self groupScale:g];
+    return CGPointMake(a.x + (p.x - b.x) * k, a.y + (p.y - b.y) * k);
+}
+- (CGRect)groupBox:(int)g {   // the group's outline in the editor
+    CGPoint a = [self groupAnchor:g]; CGSize h = [self groupHalf:g]; CGFloat k = [self groupScale:g];
+    return CGRectInset(CGRectMake(a.x - h.width * k, a.y - h.height * k, 2 * h.width * k, 2 * h.height * k), -6, -6);
 }
 static CGFloat rectDist(CGPoint p, CGRect r) {
     CGFloat dx = MAX(MAX(CGRectGetMinX(r) - p.x, 0), p.x - CGRectGetMaxX(r));
@@ -675,10 +629,6 @@ static CGFloat rectDist(CGPoint p, CGRect r) {
 - (BOOL)menuPositionLeavesControlsFree:(CGPoint)p {   // keep the gear's hit area off every visible control's footprint
     if (_tap || _padOff) return YES;
     CGFloat u = self.u, mr = K_MENU_R * u, hr = self.menuHitRadius;
-    if (_custom) {
-        for (int c = 0; c < CT_N; c++) if (g_ct[c].mapped && dist(p, [self ctCenter:c]) <= [self ctR:c] + hr) return NO;
-        return YES;
-    }
     if (dist(p, self.stickHome) <= [self stickR:0] + hr) return NO;
     if (_full && dist(p, self.dpadCenter) <= self.dpadR + hr) return NO;
     if (dist(p, self.faceCenter) <= self.faceGap + mr) return NO;
@@ -687,7 +637,7 @@ static CGFloat rectDist(CGPoint p, CGRect r) {
         int b = k_btns[i];
         if (fullOnly(b) && !_full) continue;
         if (isDrop(b)) { if (dist(p, [self dropCenter:b]) <= [self dropR:b] + hr) return NO; }
-        else if (isClick(b)) { if (dist(p, [self clickCenter:b]) <= K_CLICK_R * u + hr) return NO; }
+        else if (isClick(b)) { if (dist(p, [self clickCenter:b]) <= [self clickR:b] + hr) return NO; }
         else { if (rectDist(p, [self pillRect:b]) <= mr + 4 * u) return NO; }
     }
     return YES;
@@ -734,9 +684,8 @@ static CGFloat rectDist(CGPoint p, CGRect r) {
 }
 - (CGFloat)buttonDistance:(int)b point:(CGPoint)p {
     CGFloat u = self.u;
-    if (_custom) return dist(p, [self ctCenter:b]) / MAX([self ctR:b] * 1.35, 22);   // every custom key is a circle, at least a 44-point target
     if (isDrop(b)) return dist(p, [self dropCenter:b]) / MAX([self dropR:b] * 1.35, _layout.separated ? 22 : 0);
-    if (isClick(b)) return dist(p, [self clickCenter:b]) / MAX(K_CLICK_R * u * 1.35, _layout.separated ? 22 : 0);
+    if (isClick(b)) return dist(p, [self clickCenter:b]) / MAX([self clickR:b] * 1.35, _layout.separated ? 22 : 0);
     CGRect r = CGRectInset([self pillRect:b], -8 * u, -8 * u);
     if (!_layout.separated && !CGRectContainsPoint(r, p)) return CGFLOAT_MAX;
     CGFloat w = MAX(r.size.width, _layout.separated ? 28 : 0), h = MAX(r.size.height, _layout.separated ? 28 : 0);
@@ -744,14 +693,6 @@ static CGFloat rectDist(CGPoint p, CGRect r) {
 }
 - (int)btnAt:(CGPoint)p {   // Locked at touch-down; nearest normalized target wins overlapping separated-layout hits.
     int best = -1; CGFloat distance = 1;
-    if (_custom) {   // the keys outside the diamond and the combos; the nearest wins
-        for (int c = B_Y + 1; c < CT_N; c++) {
-            if (c == CT_STICK || !g_ct[c].mapped) continue;
-            CGFloat d = [self buttonDistance:c point:p];
-            if (d <= 1 && (best < 0 || d < distance)) { best = c; distance = d; }
-        }
-        return best;
-    }
     for (int i = 0; i < (int)(sizeof k_btns / sizeof *k_btns); i++) { int b = k_btns[i];
         if (fullOnly(b) && !_full) continue;
         CGFloat d = [self buttonDistance:b point:p];
@@ -772,10 +713,7 @@ static CGFloat rectDist(CGPoint p, CGRect r) {
 }
 - (uint64_t)faceAt:(CGPoint)p {   // keys under the finger in the diamond (between two keys both count)
     uint64_t m = 0; CGFloat r = self.faceHitR;
-    for (int b = B_A; b <= B_Y; b++) {
-        if (_custom && !g_ct[b].mapped) continue;
-        if (dist(p, [self facePos:b]) <= (_custom ? MAX([self ctR:b] * 1.25, 22) : r)) m |= 1ull << b;
-    }
+    for (int b = B_A; b <= B_Y; b++) if (dist(p, [self facePos:b]) <= r) m |= 1ull << b;
     return m;
 }
 - (uint64_t)dpadAt:(CGPoint)p {   // 8 directions: 45° each, diagonals press two keys; a small centre circle counts as none
@@ -798,10 +736,9 @@ static CGFloat rectDist(CGPoint p, CGRect r) {
 // ---- Touch ----
 - (void)recompute {
     uint64_t face = 0; for (UITouch *t in _faceOf) face |= [_faceOf objectForKey:t].unsignedLongLongValue;
-    uint64_t btn = 0, dpad = 0; unsigned combo = 0; int cdx = 0, cdy = 0;
+    uint64_t btn = 0, dpad = 0;
     for (UITouch *t in _owner) { uint64_t v = [_owner objectForKey:t].unsignedLongLongValue; int c = (int)(v & 0xff);
-        if (c == C_BTN && (v >> 8) >= CT_COMBO0) { int k = (int)(v >> 8); btn |= g_ct[k].mask; combo |= 1u << (k - CT_COMBO0); if (g_ct[k].dx || g_ct[k].dy) { cdx = g_ct[k].dx; cdy = g_ct[k].dy; } }
-        else if (c == C_BTN) btn |= 1ull << (v >> 8);
+        if (c == C_BTN) btn |= 1ull << (v >> 8);
         else if (c == C_DPAD) dpad |= [self dpadAt:[t locationInView:self]]; }
     int32_t ax[4] = {0};
     for (int i = 0; i < 2; i++) {
@@ -810,12 +747,8 @@ static CGFloat rectDist(CGPoint p, CGRect r) {
         CGFloat m = fmin((d - dz) / (R * K_FULL - dz), 1) / d;   // outside the dead zone: 0 rising to full at the full-tilt radius
         ax[i * 2] = (int32_t)lrint(o.x * m * 32767); ax[i * 2 + 1] = (int32_t)lrint(-o.y * m * 32767);   // host: up is positive; rounded so full tilt is exactly 32767
     }
-    if (cdx) ax[0] = cdx * 32767;   // a combo's stick direction wins over the stick on its own axis while held (LDown+Y: down, the stick still steers left / right)
-    if (cdy) ax[1] = cdy * 32767;
-    BOOL changed = face != _faceBits || dpad != _dpadBits || btn != _btnBits || combo != _comboOn;
+    BOOL changed = face != _faceBits || dpad != _dpadBits || btn != _btnBits;
     uint64_t pressed = (face | dpad | btn) & ~(_faceBits | _dpadBits | _btnBits);
-    if (combo & ~_comboOn) pressed |= 1;
-    _comboOn = combo;
     unsigned gripping = (_stick[0] ? 1u : 0) | (_stick[1] ? 2u : 0);
     if (pressed || (gripping & ~_hapticSticks)) {
         [_touchFeedback impactOccurredWithIntensity:0.6]; [_touchFeedback prepare];
@@ -853,9 +786,9 @@ int front_web_touch(void);
     if (_padOff || (_layout.separated && !CGRectContainsPoint(_layout.controls, p))) return NO;
     if (_tap) return NO;
     if ([self btnAt:p] >= 0) return YES;
-    if ([self faceGrab:p] <= 1) return YES;
+    if (dist(p, self.faceCenter) / (self.faceGap + MAX(self.faceR * 1.6, self.faceHitR)) <= 1) return YES;
     if (_full && dist(p, self.dpadCenter) / MAX(self.dpadR * K_DPAD_GRAB, _layout.separated ? 22 : 0) < 1) return YES;
-    if (!_stick[0] && _custom && _floating) { if ([self floatZone:p]) return YES; }
+    if (!_stick[0] && _floating) { if ([self floatZone:p]) return YES; }
     else if (!_stick[0] && dist(p, self.stickHome) / MAX([self stickR:0] * K_STICK_GRAB, _layout.separated ? 22 : 0) < 1) return YES;
     return _full && !_stick[1] && [self inRightArea:p];
 }
@@ -880,10 +813,10 @@ int front_web_touch(void);
         if (_tap) { game |= [self gameBegin:t]; continue; }
         // diamond, D-pad, left stick: take the one with the smallest distance / grab radius, if it is <= 1
         CGFloat best = 1; int kind = C_NONE, idx = 0;
-        CGFloat f = [self faceGrab:p]; if (f <= best) { best = f; kind = C_FACE; }
+        CGFloat f = dist(p, self.faceCenter) / (self.faceGap + MAX(self.faceR * 1.6, self.faceHitR)); if (f <= best) { best = f; kind = C_FACE; }
         if (_full) { CGFloat d = dist(p, self.dpadCenter) / MAX(self.dpadR * K_DPAD_GRAB, _layout.separated ? 22 : 0); if (d < best) { best = d; kind = C_DPAD; } }
-        if (!_stick[0] && !(_custom && _floating)) { CGFloat s = dist(p, self.stickHome) / MAX([self stickR:0] * K_STICK_GRAB, _layout.separated ? 22 : 0); if (s < best) { best = s; kind = C_STICK; } }
-        if (kind == C_NONE && _custom && _floating && !_stick[0] && [self floatZone:p]) { kind = C_STICK; _lCentre = p; }   // the floating stick: centred where the touch lands
+        if (!_stick[0] && !_floating) { CGFloat s = dist(p, self.stickHome) / MAX([self stickR:0] * K_STICK_GRAB, _layout.separated ? 22 : 0); if (s < best) { best = s; kind = C_STICK; } }
+        if (kind == C_NONE && _floating && !_stick[0] && [self floatZone:p]) { kind = C_STICK; _lCentre = p; }   // the floating left stick: centred where the touch lands
         if (kind == C_NONE && _full && !_stick[1] && [self inRightArea:p]) { kind = C_STICK; idx = 1; _rCentre = p; }   // the right stick: centred where the touch lands
         if (kind == C_FACE) { [_owner setObject:@(C_FACE) forKey:t]; [_faceOf setObject:@([self faceAt:p]) forKey:t]; }
         else if (kind == C_DPAD) [_owner setObject:@(C_DPAD) forKey:t];
@@ -900,7 +833,7 @@ int front_web_touch(void);
         uint64_t v = [_owner objectForKey:t].unsignedLongLongValue; int c = (int)(v & 0xff); CGPoint p = [t locationInView:self];
         if (c == C_FACE) [_faceOf setObject:@([self faceAt:p]) forKey:t];
         else if (c == C_STICK) { _stickNow[v >> 8] = p;
-            if ((v >> 8) == 1 || (_custom && _floating)) { int i = (int)(v >> 8); CGPoint *cen = i ? &_rCentre : &_lCentre; CGFloat d = dist(p, *cen), R = [self stickR:i];   // a floating stick's centre follows a finger past its radius, so turning back responds at once
+            if ((v >> 8) == 1 || _floating) { int i = (int)(v >> 8); CGPoint *cen = i ? &_rCentre : &_lCentre; CGFloat d = dist(p, *cen), R = [self stickR:i];   // a floating stick's centre follows a finger past its radius, so turning back responds at once
                 if (d > R) *cen = CGPointMake(p.x - (p.x - cen->x) * R / d, p.y - (p.y - cen->y) * R / d); } }
         else if (c == C_GAME) game = YES;
     }
@@ -961,31 +894,20 @@ static void placeLabel(CATextLayer *t, CGPoint c, CGFloat fs) {
         _label[b].contentsScale = scale; [_label[b] setNeedsDisplay];
     }
     _controls.frame = self.layer.bounds;
-    if (_custom) {   // every control a circle with its action's icon
-        for (int c = 0; c < CT_N; c++) {
-            if (c == CT_STICK || !g_ct[c].mapped) continue;
-            CALayer *parent = c < B_N ? _key[c] : _combo[c - CT_COMBO0];
-            CGPoint p = [self ctCenter:c]; CGFloat r = [self ctR:c];
-            setPath((CAShapeLayer *)parent, circlePath(p, r));
-            if (c < B_N && !(g_ct[c].symbol && g_ct[c].symbol[0])) placeLabel(_label[c], p, r * 0.75);
-            [self placeIcon:c parent:parent at:p radius:r];
-        }
-    } else {
-    for (int b = B_A; b <= B_Y; b++) { CGPoint c = [self facePos:b]; setPath(_key[b], circlePath(c, self.faceR)); placeLabel(_label[b], c, 20 * u); }
+    for (int b = B_A; b <= B_Y; b++) { CGPoint c = [self facePos:b]; setPath(_key[b], circlePath(c, self.faceR)); placeLabel(_label[b], c, 20 * u * [self groupScale:G_FACE]); }
     for (int i = 0; i < (int)(sizeof k_btns / sizeof *k_btns); i++) { int b = k_btns[i];
         if (isDrop(b)) {
             BOOL right = b == B_ZR || b == B_R; CGPoint c = [self dropCenter:b];
-            setPath(_key[b], dropPath(c, [self dropR:b], right ? -M_PI_4 : -3 * M_PI_4, 4 * u)); placeLabel(_label[b], c, 16 * u);   // tip toward the near top corner
+            setPath(_key[b], dropPath(c, [self dropR:b], right ? -M_PI_4 : -3 * M_PI_4, 4 * u)); placeLabel(_label[b], c, 16 * u * [self groupScale:groupOf(b)]);   // tip toward the near top corner
         } else if (isClick(b)) {
-            CGPoint c = [self clickCenter:b]; setPath(_key[b], circlePath(c, K_CLICK_R * u)); placeLabel(_label[b], c, 13 * u);
+            CGPoint c = [self clickCenter:b]; setPath(_key[b], circlePath(c, [self clickR:b])); placeLabel(_label[b], c, 13 * u * [self groupScale:groupOf(b)]);
         } else {
             CGRect rc = [self pillRect:b];
-            setPath(_key[b], CGPathCreateWithRoundedRect(rc, rc.size.height / 2, rc.size.height / 2, NULL)); placeLabel(_label[b], CGPointMake(CGRectGetMidX(rc), CGRectGetMidY(rc)), 18 * u);
+            setPath(_key[b], CGPathCreateWithRoundedRect(rc, rc.size.height / 2, rc.size.height / 2, NULL)); placeLabel(_label[b], CGPointMake(CGRectGetMidX(rc), CGRectGetMidY(rc)), 18 * u * [self groupScale:groupOf(b)]);
         }
     }
-    }
     static const struct { int b; CGFloat angle; } arms[] = {{B_UP, 0}, {B_RIGHT, M_PI_2}, {B_DOWN, M_PI}, {B_LEFT, -M_PI_2}};   // the same arm in 90° steps
-    for (int i = 0; i < 4; i++) setPath(_key[arms[i].b], armPath(self.dpadCenter, self.dpadR, K_ARM_W * u, K_ARM_IN * u, arms[i].angle, 6 * u));
+    for (int i = 0; i < 4; i++) setPath(_key[arms[i].b], armPath(self.dpadCenter, self.dpadR, K_ARM_W * u * [self groupScale:G_DPAD], K_ARM_IN * u * [self groupScale:G_DPAD], arms[i].angle, 6 * u));
     CGFloat mr = K_MENU_R * u; CGPoint mc = self.menuCenter;
     if (_menuDragging) {
         CGRect area = self.menuTravelArea;
@@ -997,12 +919,17 @@ static void placeLabel(CATextLayer *t, CGPoint c, CGFloat fs) {
     _menu.layer.shadowPath = [UIBezierPath bezierPathWithOvalInRect:_menu.bounds].CGPath;
     [_menu setImage:[UIImage systemImageNamed:@"gearshape.fill" withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:13 * u weight:UIImageSymbolWeightSemibold]] forState:UIControlStateNormal];
     setPath(_ring, circlePath(self.stickHome, [self stickR:0]));
-    CGFloat k = K_KNOB_R * u * (_custom ? [self ctR:CT_STICK] / (K_STICK_R * u) : 1); _knob.bounds = CGRectMake(0, 0, 2 * k, 2 * k);
+    CGFloat k = K_KNOB_R * u * [self groupScale:G_STICK]; _knob.bounds = CGRectMake(0, 0, 2 * k, 2 * k);
     setPath(_knob, circlePath(CGPointMake(k, k), k));
     CAShapeLayer *in = (CAShapeLayer *)_knob.sublayers.firstObject; CGPathRef ip = circlePath(CGPointMake(k, k), k * 0.62);
     in.frame = _knob.bounds; in.path = ip; CGPathRelease(ip);
-    _selRing.hidden = !_editing || _sel < 0;
-    if (!_selRing.hidden) { CGPathRef sp = circlePath([self ctCenter:_sel], [self ctR:_sel] + 6); _selRing.path = sp; CGPathRelease(sp); }
+    _boxes.hidden = _selBox.hidden = !_editing;
+    if (_editing) {   // dashed outlines: every group, the selected one highlighted
+        CGMutablePathRef bp = CGPathCreateMutable();
+        for (int g = 0; g < G_N; g++) if ([self groupShown:g] && g != _sel) CGPathAddRoundedRect(bp, NULL, [self groupBox:g], 10, 10);
+        _boxes.path = bp; CGPathRelease(bp);
+        if (_sel >= 0) { CGPathRef sp = CGPathCreateWithRoundedRect([self groupBox:_sel], 10, 10, NULL); _selBox.path = sp; CGPathRelease(sp); } else _selBox.path = NULL;
+    }
     [CATransaction commit];
     if (_editing) [self placeEditBar];
     [self refresh];
@@ -1011,115 +938,148 @@ static void placeLabel(CATextLayer *t, CGPoint c, CGFloat fs) {
 - (void)refresh {   // pressed state → fill, sticks → knob position
     uint64_t all = _faceBits | _dpadBits | _btnBits;
     [CATransaction begin]; [CATransaction setDisableActions:YES];
-    UIColor *idle = _custom ? _cIdle : k_idle, *onc = _custom ? _cOn : k_on, *text = _custom ? _cText : k_text;
     for (int b = 0; b < B_N; b++) { BOOL on = (all >> b) & 1;
-        _key[b].fillColor = (on ? onc : idle).CGColor; _label[b].foregroundColor = (on ? k_textOn : text).CGColor; _icon[b].backgroundColor = (on ? k_textOn : text).CGColor; }
-    for (int i = 0; i < CT_COMBOS; i++) { BOOL on = (_comboOn >> i) & 1;
-        _combo[i].fillColor = (on ? onc : idle).CGColor; _icon[CT_COMBO0 + i].backgroundColor = (on ? k_textOn : text).CGColor; }
+        _key[b].fillColor = (on ? k_on : k_idle).CGColor; _label[b].foregroundColor = (on ? k_textOn : k_text).CGColor; }
     CGPoint h = [self stickCentre:0], o = [self knobOffset:0];
-    if (_custom && _floating) setPath(_ring, circlePath(h, [self stickR:0]));   // the floating stick's ring goes where the thumb landed, and home again on release
-    _knob.position = CGPointMake(h.x + o.x, h.y + o.y); _knob.fillColor = (_stick[0] ? onc : idle).CGColor;
+    if (_floating) setPath(_ring, circlePath(h, [self stickR:0]));   // the floating stick's ring goes where the thumb landed, and home again on release
+    _knob.position = CGPointMake(h.x + o.x, h.y + o.y); _knob.fillColor = (_stick[0] ? k_on : k_idle).CGColor;
     [CATransaction commit];
 }
 
-// ---- Edit touch controls (the custom layout; the in-game menu starts it, Done ends it) ----
-// The game keeps running and gets no input from the touch controls meanwhile: a touch selects the control under it and drags it, the bar's sliders set the
-// selected control's size and the opacity of all of them, its switch the stick's mode; every change is saved at once
-- (BOOL)editOffered { return _custom && !_padOff; }
-- (int)ctPick:(CGPoint)p {
+// ---- Edit Touch Controls (the in-game menu starts it; 2D and 3D, every game) ----
+// The game keeps running and gets no touch input meanwhile. A touch picks the group under it and drags it, a pinch resizes the selected group (as its Size slider
+// does), Opacity fades every control; the panel switches between 2D and 3D (each has its own arrangement) and between a floating and a fixed left stick.
+// Changes are saved as they are made: Cancel puts back what was saved when the editor opened, Reset this layout's built-in places
+- (BOOL)editOffered { return !_tap && !_padOff; }
+- (int)groupAt:(CGPoint)p {
     int best = -1; CGFloat bd = CGFLOAT_MAX;
-    for (int c = 0; c < CT_N; c++) {
-        if (!g_ct[c].mapped) continue;
-        CGFloat d = dist(p, [self ctCenter:c]) / MAX([self ctR:c] * 1.2, 30);
-        if (d <= 1 && d < bd) { best = c; bd = d; }
+    for (int g = 0; g < G_N; g++) {
+        if (![self groupShown:g] || !CGRectContainsPoint(CGRectInset([self groupBox:g], -8, -8), p)) continue;
+        CGFloat d = dist(p, [self groupAnchor:g]);
+        if (d < bd) { best = g; bd = d; }
     }
     return best;
 }
-- (void)editSync {
+- (void)editSync {   // the panel shows the current values
     _sizeSlider.enabled = _sel >= 0;
-    if (_sel >= 0) { [self ctEnsure]; _sizeSlider.value = _ovScale[_sel]; }
-    _opacitySlider.value = _opacity; _stickSeg.selectedSegmentIndex = _floating ? 0 : 1;
+    CGFloat k = _sel >= 0 ? [self groupScale:_sel] : 1;
+    _sizeSlider.value = k; _sizeValue.text = [NSString stringWithFormat:@"%.0f%%", k * 100];
+    _opacitySlider.value = _opacity; _opacityValue.text = [NSString stringWithFormat:@"%.0f%%", _opacity * 100];
+    _layoutSeg.selectedSegmentIndex = _full ? 1 : 0; _stickSeg.selectedSegmentIndex = _floating ? 0 : 1;
     [self setNeedsLayout];
 }
 - (void)editTouches:(NSSet<UITouch *> *)ts phase:(int)phase {   // 0 began, 1 moved, 2 ended or cancelled
     for (UITouch *t in ts) {
         CGPoint p = [t locationInView:self];
         if (phase == 0 && !_selTouch) {
-            _sel = [self ctPick:p];
-            if (_sel >= 0) { _selTouch = t; CGPoint c = [self ctCenter:_sel]; _selGrab = CGPointMake(c.x - p.x, c.y - p.y); [_touchFeedback impactOccurredWithIntensity:0.6]; [_touchFeedback prepare]; }
+            _sel = [self groupAt:p];
+            if (_sel >= 0) { _selTouch = t; CGPoint c = [self groupAnchor:_sel]; _selGrab = CGPointMake(c.x - p.x, c.y - p.y); [_touchFeedback impactOccurredWithIntensity:0.6]; [_touchFeedback prepare]; }
             [self editSync];
         } else if (phase == 1 && t == _selTouch && _sel >= 0) {
-            CGRect a = self.ctArea; CGPoint q = CGPointMake(p.x + _selGrab.x, p.y + _selGrab.y);
-            _ovPos[_sel] = CGPointMake(MIN(MAX((q.x - a.origin.x) / a.size.width, -0.5), 1.5), MIN(MAX((q.y - a.origin.y) / a.size.height, -0.5), 1.5));
-            _ovSet[_sel] = YES;
+            CGRect a = self.groupArea; CGPoint q = CGPointMake(p.x + _selGrab.x, p.y + _selGrab.y);
+            [self groupEnsure];
+            _gPos[_sel] = CGPointMake(MIN(MAX((q.x - a.origin.x) / a.size.width, -0.5), 1.5), MIN(MAX((q.y - a.origin.y) / a.size.height, -0.5), 1.5));
+            _gSet[_sel] = YES;
             [self setNeedsLayout];
-        } else if (phase == 2 && t == _selTouch) { _selTouch = nil; [self ctSave]; }
+        } else if (phase == 2 && t == _selTouch) { _selTouch = nil; [self groupSave]; }
     }
+}
+- (void)editPinch:(UIPinchGestureRecognizer *)pinch {
+    if (pinch.state == UIGestureRecognizerStateBegan) {
+        if (_sel < 0) _sel = [self groupAt:[pinch locationInView:self]];
+        _pinchFrom = _sel >= 0 ? [self groupScale:_sel] : 1;
+    }
+    if (_sel < 0) return;
+    if (pinch.state == UIGestureRecognizerStateBegan || pinch.state == UIGestureRecognizerStateChanged) { _gScale[_sel] = MIN(MAX(_pinchFrom * pinch.scale, 0.5), 2); [self editSync]; }
+    else { [self groupSave]; [self editSync]; }
 }
 - (void)buildEditBar {
     UIVisualEffectView *bar = [[UIVisualEffectView alloc] initWithEffect:[UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemThinMaterialDark]];
-    bar.overrideUserInterfaceStyle = UIUserInterfaceStyleDark; bar.layer.cornerRadius = 16; bar.clipsToBounds = YES;
+    bar.overrideUserInterfaceStyle = UIUserInterfaceStyleDark; bar.layer.cornerRadius = 18; bar.clipsToBounds = YES;
     __weak DmGamepad *w = self;
-    UILabel *hint = [UILabel new];
-    hint.text = @"Drag a control to move it. Select one to change its size.";
-    hint.font = [UIFont preferredFontForTextStyle:UIFontTextStyleFootnote]; hint.textColor = UIColor.secondaryLabelColor;
-    hint.textAlignment = NSTextAlignmentCenter; hint.adjustsFontSizeToFitWidth = YES; hint.minimumScaleFactor = 0.7;
-    UISlider *(^slider)(float, float, NSString *, NSString *, NSString *, void (^)(void)) = ^UISlider *(float lo, float hi, NSString *minImage, NSString *maxImage, NSString *name, void (^changed)(void)) {
-        UISlider *sl = [UISlider new]; sl.minimumValue = lo; sl.maximumValue = hi; sl.accessibilityLabel = name;
-        sl.minimumValueImage = [UIImage systemImageNamed:minImage]; sl.maximumValueImage = [UIImage systemImageNamed:maxImage]; sl.tintColor = UIColor.systemYellowColor;
-        [sl addAction:[UIAction actionWithHandler:^(UIAction *a) { (void)a; changed(); }] forControlEvents:UIControlEventValueChanged];
-        return sl;
+    UILabel *title = [UILabel new]; title.text = @"Drag or pinch a control"; title.font = [UIFont preferredFontForTextStyle:UIFontTextStyleSubheadline]; title.adjustsFontSizeToFitWidth = YES; title.minimumScaleFactor = 0.7;
+    _layoutSeg = [[UISegmentedControl alloc] initWithItems:@[@"2D", @"3D"]];
+    [_layoutSeg addAction:[UIAction actionWithHandler:^(UIAction *a) { (void)a; [w editLayout]; }] forControlEvents:UIControlEventValueChanged];
+    [_layoutSeg setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+    UIStackView *(^row)(NSString *, UISlider *, UILabel *) = ^UIStackView *(NSString *name, UISlider *sl, UILabel *value) {
+        UILabel *l = [UILabel new]; l.text = name; l.font = [UIFont preferredFontForTextStyle:UIFontTextStyleSubheadline]; [l.widthAnchor constraintEqualToConstant:70].active = YES;
+        value.font = [UIFont monospacedDigitSystemFontOfSize:15 weight:UIFontWeightRegular]; value.textAlignment = NSTextAlignmentRight; [value.widthAnchor constraintEqualToConstant:48].active = YES;
+        sl.tintColor = UIColor.systemOrangeColor;
+        UIStackView *r = [[UIStackView alloc] initWithArrangedSubviews:@[l, sl, value]]; r.spacing = 10; r.alignment = UIStackViewAlignmentCenter; return r;
     };
-    _sizeSlider = slider(0.5, 2, @"minus.circle", @"plus.circle", @"Size", ^{ [w editSize]; });
-    _opacitySlider = slider(0.2, 3, @"circle.dotted", @"circle.fill", @"Opacity", ^{ [w editOpacity]; });
+    _sizeSlider = [UISlider new]; _sizeSlider.minimumValue = 0.5; _sizeSlider.maximumValue = 2; _sizeValue = [UILabel new];
+    [_sizeSlider addAction:[UIAction actionWithHandler:^(UIAction *a) { (void)a; [w editSize]; }] forControlEvents:UIControlEventValueChanged];
+    _opacitySlider = [UISlider new]; _opacitySlider.minimumValue = 0.2; _opacitySlider.maximumValue = 1; _opacityValue = [UILabel new];
+    [_opacitySlider addAction:[UIAction actionWithHandler:^(UIAction *a) { (void)a; [w editOpacity]; }] forControlEvents:UIControlEventValueChanged];
     _stickSeg = [[UISegmentedControl alloc] initWithItems:@[@"Floating stick", @"Fixed stick"]];
     [_stickSeg addAction:[UIAction actionWithHandler:^(UIAction *a) { (void)a; [w editStick]; }] forControlEvents:UIControlEventValueChanged];
-    UIButtonConfiguration *rc = [UIButtonConfiguration grayButtonConfiguration]; rc.title = @"Reset"; rc.image = [UIImage systemImageNamed:@"arrow.counterclockwise"]; rc.imagePadding = 4;
-    UIButton *reset = [UIButton buttonWithConfiguration:rc primaryAction:[UIAction actionWithHandler:^(UIAction *a) { (void)a; [w editReset]; }]];
-    reset.accessibilityLabel = @"Reset to default";
-    UIButtonConfiguration *dc = [UIButtonConfiguration filledButtonConfiguration]; dc.title = @"Done"; dc.image = [UIImage systemImageNamed:@"checkmark"]; dc.imagePadding = 4; dc.baseBackgroundColor = UIColor.systemYellowColor; dc.baseForegroundColor = UIColor.blackColor;
-    UIButton *done = [UIButton buttonWithConfiguration:dc primaryAction:[UIAction actionWithHandler:^(UIAction *a) { (void)a; [w editEnd]; }]];
-    UIStackView *row1 = [[UIStackView alloc] initWithArrangedSubviews:@[_sizeSlider, _opacitySlider]]; row1.spacing = 16; row1.distribution = UIStackViewDistributionFillEqually;
-    UIStackView *row2 = [[UIStackView alloc] initWithArrangedSubviews:@[_stickSeg, reset, done]]; row2.spacing = 10;
-    UIStackView *all = [[UIStackView alloc] initWithArrangedSubviews:@[hint, row1, row2]]; all.axis = UILayoutConstraintAxisVertical; all.spacing = 8;
-    all.translatesAutoresizingMaskIntoConstraints = NO;
+    UIButton *(^button)(NSString *, BOOL, void (^)(void)) = ^UIButton *(NSString *name, BOOL main, void (^act)(void)) {
+        UIButtonConfiguration *c = main ? [UIButtonConfiguration filledButtonConfiguration] : [UIButtonConfiguration grayButtonConfiguration];
+        c.title = name; c.cornerStyle = UIButtonConfigurationCornerStyleCapsule;
+        return [UIButton buttonWithConfiguration:c primaryAction:[UIAction actionWithHandler:^(UIAction *a) { (void)a; act(); }]];
+    };
+    UIButton *reset = button(@"Reset", NO, ^{ [w editReset]; }), *cancel = button(@"Cancel", NO, ^{ [w editCancel]; }), *done = button(@"Done", YES, ^{ [w editEnd]; });
+    UIStackView *top = [[UIStackView alloc] initWithArrangedSubviews:@[title, _layoutSeg]]; top.spacing = 12; top.alignment = UIStackViewAlignmentCenter;
+    UIStackView *buttons = [[UIStackView alloc] initWithArrangedSubviews:@[reset, cancel, done]]; buttons.spacing = 10; buttons.distribution = UIStackViewDistributionFillEqually;
+    UIStackView *all = [[UIStackView alloc] initWithArrangedSubviews:@[top, row(@"Size", _sizeSlider, _sizeValue), row(@"Opacity", _opacitySlider, _opacityValue), _stickSeg, buttons]];
+    all.axis = UILayoutConstraintAxisVertical; all.spacing = 10; all.translatesAutoresizingMaskIntoConstraints = NO;
     [bar.contentView addSubview:all];
-    [NSLayoutConstraint activateConstraints:@[[all.leadingAnchor constraintEqualToAnchor:bar.contentView.leadingAnchor constant:12], [all.trailingAnchor constraintEqualToAnchor:bar.contentView.trailingAnchor constant:-12],
-                                              [all.topAnchor constraintEqualToAnchor:bar.contentView.topAnchor constant:10], [all.bottomAnchor constraintEqualToAnchor:bar.contentView.bottomAnchor constant:-10]]];
+    [NSLayoutConstraint activateConstraints:@[[all.leadingAnchor constraintEqualToAnchor:bar.contentView.leadingAnchor constant:16], [all.trailingAnchor constraintEqualToAnchor:bar.contentView.trailingAnchor constant:-16],
+                                              [all.topAnchor constraintEqualToAnchor:bar.contentView.topAnchor constant:14], [all.bottomAnchor constraintEqualToAnchor:bar.contentView.bottomAnchor constant:-14]]];
     _editBar = bar; [self addSubview:bar];
+    _pinch = [[UIPinchGestureRecognizer alloc] initWithTarget:self action:@selector(editPinch:)]; _pinch.enabled = NO; [self addGestureRecognizer:_pinch];
 }
-- (void)placeEditBar {   // top centre, below − / + in landscape (the controls sit at the sides and the bottom); over the picture in portrait
+- (void)placeEditBar {   // centred; moved to the top or bottom while the selected group lies under it (portrait: over the picture)
     CGRect s = UIEdgeInsetsInsetRect(self.bounds, self.safeAreaInsets);
-    CGFloat w = MIN(s.size.width - 16, 560);
-    CGSize fit = [_editBar systemLayoutSizeFittingSize:CGSizeMake(w, 0) withHorizontalFittingPriority:UILayoutPriorityRequired verticalFittingPriority:UILayoutPriorityFittingSizeLevel];
-    CGFloat y = CGRectGetMinY(s) + (self.ctPortrait ? 8 : (K_PILL_Y + K_PILL_H / 2) * self.u + 10);
-    _editBar.frame = CGRectMake(CGRectGetMidX(s) - w / 2, y, w, fit.height);
+    CGFloat w = MIN(s.size.width - 16, 440);
+    CGFloat h = [_editBar systemLayoutSizeFittingSize:CGSizeMake(w, 0) withHorizontalFittingPriority:UILayoutPriorityRequired verticalFittingPriority:UILayoutPriorityFittingSizeLevel].height;
+    CGFloat x = CGRectGetMidX(s) - w / 2;
+    CGRect spots[3] = {CGRectMake(x, CGRectGetMidY(s) - h / 2, w, h), CGRectMake(x, CGRectGetMinY(s) + 8, w, h), CGRectMake(x, CGRectGetMaxY(s) - h - 8, w, h)};
+    if (_layout.separated) spots[0] = spots[1];
+    CGRect f = spots[0];
+    if (_sel >= 0) { CGRect box = [self groupBox:_sel]; for (int i = 0; i < 3; i++) if (!CGRectIntersectsRect(spots[i], box)) { f = spots[i]; break; } }
+    if (!CGRectEqualToRect(_editBar.frame, f)) _editBar.frame = f;
     [self bringSubviewToFront:_editBar];
 }
 - (void)editBegin {
     if (![self editOffered] || _editing) return;
     [self reset];
+    NSUserDefaults *ud = NSUserDefaults.standardUserDefaults; NSMutableDictionary *undo = [NSMutableDictionary dictionary];
+    for (int i = 0; i < 4; i++) { id v = [ud objectForKey:k_arrangement_keys(i)]; if (v) undo[k_arrangement_keys(i)] = v; }
+    undo[k_touch_opacity_key] = @(_opacity); undo[k_touch_floating_key] = @(_floating);
+    _editUndo = undo; _editUndoLayout = self.padLayout;
     _editing = YES; _sel = -1;
     _menu.userInteractionEnabled = NO;
     if (!_editBar) [self buildEditBar];
-    _editBar.hidden = NO;
+    _editBar.hidden = NO; _pinch.enabled = YES;
     [self editSync];
-    LOG("front end: editing the touch controls");
+    LOG("front end: editing the touch controls (%s)", _full ? "3D" : "2D");
 }
 - (void)editEnd {
     if (!_editing) return;
-    _editing = NO; _sel = -1; _selTouch = nil; _editBar.hidden = YES; _menu.userInteractionEnabled = YES;
-    [self ctSave]; [self setNeedsLayout];
-    LOG("front end: touch controls saved (opacity %.2f, %s stick)", _opacity, _floating ? "floating" : "fixed");
+    _editing = NO; _sel = -1; _selTouch = nil; _editBar.hidden = YES; _pinch.enabled = NO; _menu.userInteractionEnabled = YES;
+    [self groupSave]; [self setNeedsLayout];
+    LOG("front end: touch controls saved (opacity %.0f%%, %s stick)", _opacity * 100, _floating ? "floating" : "fixed");
 }
-- (void)editSize { if (_sel < 0) return; _ovScale[_sel] = _sizeSlider.value; [self ctSave]; [self setNeedsLayout]; }
-- (void)editOpacity { _opacity = _opacitySlider.value; [self ctColors]; [self ctSave]; }
-- (void)editStick { _floating = _stickSeg.selectedSegmentIndex == 0; [self ctSave]; [self setNeedsLayout]; }
-- (void)editReset {   // both orientations, the opacity and the stick mode
+- (void)editCancel {   // what was saved when the editor opened, and its layout
     NSUserDefaults *ud = NSUserDefaults.standardUserDefaults;
-    for (NSString *k in @[@"DmTouchLayout.L", @"DmTouchLayout.P", k_ct_opacity_key, k_ct_floating_key]) [ud removeObjectForKey:k];
-    _opacity = 1; _floating = YES; _ovLoaded = NO; _sel = -1;
-    [self ctColors]; [self editSync];
+    if (!saved_choices_ignored()) for (int i = 0; i < 4; i++) { id v = _editUndo[k_arrangement_keys(i)]; if (v) [ud setObject:v forKey:k_arrangement_keys(i)]; else [ud removeObjectForKey:k_arrangement_keys(i)]; }
+    _opacity = [_editUndo[k_touch_opacity_key] doubleValue]; _floating = [_editUndo[k_touch_floating_key] boolValue];
+    if (!saved_choices_ignored()) { [ud setObject:@(_opacity) forKey:k_touch_opacity_key]; [ud setObject:@(_floating) forKey:k_touch_floating_key]; }
+    _gKey = nil; _controls.opacity = _opacity;
+    if (self.padLayout != _editUndoLayout) [self setPadLayout:_editUndoLayout];
+    _editing = NO; _sel = -1; _selTouch = nil; _editBar.hidden = YES; _pinch.enabled = NO; _menu.userInteractionEnabled = YES;
+    [self setNeedsLayout];
+    LOG("front end: touch control changes cancelled");
+}
+- (void)editLayout { [self setPadLayout:_layoutSeg.selectedSegmentIndex == 1 ? 1 : 0]; _sel = -1; [self editSync]; }   // each layout keeps its own arrangement
+- (void)editSize { if (_sel < 0) return; [self groupEnsure]; _gScale[_sel] = _sizeSlider.value; [self groupSave]; [self editSync]; }
+- (void)editOpacity { _opacity = _opacitySlider.value; _controls.opacity = _opacity; [self groupSave]; [self editSync]; }
+- (void)editStick { _floating = _stickSeg.selectedSegmentIndex == 0; [self groupSave]; [self editSync]; }
+- (void)editReset {   // this layout's groups, in this orientation, back to their built-in places and sizes
+    [self groupEnsure];
+    for (int g = 0; g < G_N; g++) { _gSet[g] = NO; _gScale[g] = 1; }
+    _sel = -1; [self groupSave]; [self editSync];
 }
 
 - (void)updateControlsVisibility {
