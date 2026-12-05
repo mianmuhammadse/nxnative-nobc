@@ -350,7 +350,7 @@ static BOOL parseMenuPosition(NSString *value, CGPoint *out) {
             _key[b] = shape(_controls);
             if (names[b]) _label[b] = label(_key[b], names[b]);   // the D-pad arms carry no label
         }
-        _controls.allowsGroupOpacity = NO; _controls.opacity = _opacity;   // the opacity fades each layer on its own: no off-screen pass for the full-screen layer
+        _controls.allowsGroupOpacity = NO;   // the opacity setting fades each layer on its own: no off-screen pass for the full-screen layer (set below, once the saved value is read)
         _boxes = [CAShapeLayer layer]; _boxes.fillColor = nil; _boxes.strokeColor = [UIColor colorWithWhite:1 alpha:0.9].CGColor; _boxes.lineWidth = 2; _boxes.lineDashPattern = @[@7, @5]; _boxes.hidden = YES;
         _selBox = [CAShapeLayer layer]; _selBox.fillColor = [UIColor colorWithRed:1 green:0.8 blue:0.2 alpha:0.12].CGColor; _selBox.strokeColor = UIColor.systemYellowColor.CGColor; _selBox.lineWidth = 2.5; _selBox.lineDashPattern = @[@7, @5]; _selBox.hidden = YES;
         [self.layer addSublayer:_boxes]; [self.layer addSublayer:_selBox];
@@ -366,6 +366,7 @@ static BOOL parseMenuPosition(NSString *value, CGPoint *out) {
             if ([o isKindOfClass:NSNumber.class] && o.doubleValue >= 0.2 && o.doubleValue <= 1) _opacity = o.doubleValue;
             if ([fl isKindOfClass:NSNumber.class]) _floating = fl.boolValue;
         }
+        _controls.opacity = _opacity;
         if ((!ignoreSaved || strcmp(ignoreSaved, "0")) && parseMenuPosition([NSUserDefaults.standardUserDefaults stringForKey:k_menu_position_key], &savedPos)) {
             _menuPosition = savedPos;
             _menuMoved = YES;
