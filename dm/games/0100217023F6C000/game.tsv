@@ -46,20 +46,3 @@ shader_note	Well Dweller's shaders, all written by GameMaker's runner at run tim
 # ---- After the rewrite ----
 # used memory for the current rewritten modules, at least the default 64 MB
 mem_used	0x6a00000
-
-# ---- Touch controls ----
-# The iPhone touch gamepad's 2D layout (DmGamepad.m custom touch layout): each key's action and icon, from the game's own CONTROLS screen
-# (its default bindings: a player who rebinds them there sees the old icons). Dodge, Heal and the Slingshot move under the thumbs, and
-# Slam (down + attack in the air, then hold Jump to soar) gets a key of its own beside the diamond; ZL has no action, so it is hidden.
-# The stick floats (centred where the left thumb lands) and every control can be moved, resized and faded in game (menu: Edit touch controls)
-touch_controls	LStick	Move	-
-touch_controls	A	Jump	arrow.up
-touch_controls	Y	Attack	bolt.fill
-touch_controls	B	Special attack	flame.fill
-touch_controls	X	Interact	hand.raised.fill
-touch_controls	R	Dodge	wind	0.74,0.90
-touch_controls	ZR	Slingshot	scope	0.95,0.36
-touch_controls	L	Heal	heart.fill	0.30,0.88
-touch_controls	Minus	Map	map.fill	-	0.8
-touch_controls	Plus	Pause	pause.fill	-	0.8
-touch_controls	LDown+Y	Slam	arrow.down.to.line	0.80,0.58
