@@ -35,6 +35,28 @@ On the Mac: the language list, the title screen, the opening story and the first
 
 - With `DM_AUDIO=1` on the Mac the first room's music plays: 0 underruns after the boot's first 194 padded callbacks.
 
+## Touch controls (iPhone)
+
+Players found the 2D layout's fixed left stick uncomfortable at the screen edge. The profile's `touch_controls` rows ([keys](../README.md)) give it the custom touch layout: a floating stick, an icon per action, and every control movable, resizable and fadeable in game (gear menu, Edit Touch Controls). Current, built and compile-checked; not yet tested on the iPhone.
+
+The actions and their default Switch bindings come from the game's own CONTROLS screen (Options, read on the Mac with `DM_CTL`), and their names from `translations.ini` (IDs 2004–2015). The game takes input through the GameMaker "Input" library (its verbs in `game.win`: `jump attack special dodge interact slingshot heal map pause`, `aim_*`, and the four directions).
+
+| Action | Switch | Icon | Default place (landscape) |
+|---|---|---|---|
+| Move / aim | left stick | (stick) | floats: where the left thumb lands |
+| Jump (hold: climb, hover, fly) | A | `arrow.up` | diamond |
+| Attack | Y | `bolt.fill` | diamond |
+| Special attack (throw a flaming vessel) | B | `flame.fill` | diamond |
+| Interact | X | `hand.raised.fill` | diamond |
+| Dodge / slide | R | `wind` | left of the diamond (top-right corner before) |
+| Slingshot (hold, release) | ZR | `scope` | right edge, above the diamond (top-right corner before) |
+| Heal (hold, release on the marker) | L | `heart.fill` | bottom, right of the stick (top-left corner before) |
+| Map | − | `map.fill` | top centre, smaller |
+| Pause | + | `pause.fill` | top centre, smaller |
+| Slam (down + attack in the air; then hold Jump to soar) | left stick down + Y | `arrow.down.to.line` | combo key above-left of the diamond |
+
+ZL has no action, so it is hidden. Not covered: a player who rebinds buttons in the game's CONTROLS screen keeps the default icons; the map screen's own buttons (scroll, zoom, markers, map style) were not identified; which stick the `aim_*` verbs read is unconfirmed.
+
 ## Found on this game
 
 General host changes first needed here; each applies to every game on the same SDK or path:
