@@ -248,6 +248,29 @@ def header_one(g):
     if sf not in ('bfttf', 'ttf'): sys.exit(f'{g.id}: shared_font must be bfttf or ttf: {sf}')
     pl = g.get('pad_layout', 'simple')   # the virtual gamepad's first layout (DmGamepad.m; afterwards whatever the player switched to in game is kept): simple = 2D, full = 3D (D-pad, right stick, L3 / R3),
     if pl not in ('simple', 'full', 'touch'): sys.exit(f'{g.id}: pad_layout must be simple, full or touch: {pl}')   # touch = Tap (no control: every touch goes to the game's touch screen)
+    # touch_controls rows (DmGamepad.m custom touch layout, the 2D layout only): <control> <action name> <SF Symbol or -> [<x>,<y> | -] [<scale>]; a control is a key
+    # (A B X Y L R ZL ZR Plus Minus), LStick, or a combo of keys and left-stick directions joined by + (LDown+Y: one on-screen key presses them together, at most 4 combos).
+    # x,y place the control's centre by default in landscape (fractions of the safe area); keys without a row are hidden. No rows: the standard gamepad
+    TOUCH_KEYS = ('A', 'B', 'X', 'Y', 'L', 'R', 'ZL', 'ZR', 'Plus', 'Minus'); TOUCH_DIRS = ('LUp', 'LDown', 'LLeft', 'LRight')
+    touch, seen, combos = [], set(), 0
+    for v in g.values('touch_controls'):
+        if not 3 <= len(v) <= 5: sys.exit(f'{g.id}: touch_controls takes <control> <name> <symbol> [<x>,<y>] [<scale>]: {v}')
+        ctl, name, sym = v[0], v[1], v[2]; pos = v[3] if len(v) > 3 else '-'; sc = v[4] if len(v) > 4 else '1'
+        toks = ctl.split('+')
+        if ctl != 'LStick' and (any(t not in TOUCH_KEYS + TOUCH_DIRS for t in toks) or len(set(toks)) != len(toks)): sys.exit(f'{g.id}: touch_controls control must be a key ({" ".join(TOUCH_KEYS)}), LStick, or keys and {"/".join(TOUCH_DIRS)} joined by +: {ctl}')
+        single = len(toks) == 1 and toks[0] in TOUCH_KEYS + ('LStick',)
+        if single and ctl in seen: sys.exit(f'{g.id}: touch_controls lists {ctl} twice')
+        seen.add(ctl); combos += not single
+        if combos > 4: sys.exit(f'{g.id}: touch_controls takes at most 4 combos')
+        if not re.fullmatch(r"[A-Za-z0-9 '\-]{1,24}", name): sys.exit(f'{g.id}: touch_controls name must be 1-24 letters, digits, spaces: {name}')
+        if sym != '-' and not re.fullmatch(r'[a-z0-9]+(\.[a-z0-9]+)*', sym): sys.exit(f'{g.id}: touch_controls symbol must be an SF Symbol name or -: {sym}')
+        m = re.fullmatch(r'([01](?:\.\d+)?),([01](?:\.\d+)?)', pos) if pos != '-' else None
+        if pos != '-' and (not m or not all(0 <= float(x) <= 1 for x in m.groups())): sys.exit(f'{g.id}: touch_controls position must be <x>,<y> fractions in [0, 1] or -: {pos}')
+        try: scf = float(sc)
+        except ValueError: scf = 0
+        if not 0.5 <= scf <= 2: sys.exit(f'{g.id}: touch_controls scale must be 0.5 to 2: {sc}')
+        x, y = (float(m[1]), float(m[2])) if m else (-1, -1)
+        touch.append(f'{{{q(ctl)}, {q(name)}, {q("" if sym == "-" else sym)}, {x:.3f}f, {y:.3f}f, {scf:.3f}f}}')
     sks = g.get('shader_key_skip', '')   # control-section bytes the shader keys hash as zeros, <offset>+<length> (hle_nvn.c keys_hash, shader_split.py key_ctl; Batman: Arkham Knight: GLSLC's compile information, 0x770+0x78)
     m = re.fullmatch(r'(0x[0-9a-fA-F]+|\d+)\+(0x[0-9a-fA-F]+|\d+)', sks) if sks else None
     if sks and (not m or not 0x30 <= int(m[1], 0) or not 0 < int(m[2], 0) or int(m[1], 0) + int(m[2], 0) > 0x880 or (int(m[1], 0) < 0x760 and int(m[1], 0) + int(m[2], 0) > 0x700)):   # not over +0x700..+0x75f, the code area and compute fields the tools read
@@ -323,6 +346,7 @@ def header_one(g):
          f'#define DM_GAME_PSO_MTL4 {int(p4 == "on")}',
          *([f'#define DM_GAME_SHARED_FONT_TTF {int(sf == "ttf")}'] if g.get('shared_font', '') else []),   # without the key the host decides by the SDK version (hle_sdk16.c)
          f'#define DM_GAME_PAD_LAYOUT {("simple", "full", "touch").index(pl)}',
+         f'#define DM_GAME_TOUCH_N {len(touch)}', f'#define DM_GAME_TOUCH_CONTROLS {{{", ".join(touch) or "{0}"}}}',   # DmGamepad.m's custom touch layout (touch_controls rows)
          f'#define DM_GAME_OPMODE {int(om == "console")}',
          f'#define DM_GAME_PERF_BOOST {int(pm == "boost")}',
          f'#define DM_GAME_TEX_FLUSH_UPLOAD {int(tfu == "on")}',
