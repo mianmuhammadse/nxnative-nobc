@@ -122,6 +122,7 @@ Run `python3 dm/tools/docs_games.py` after changing `fps_target`, `fps_max`, `pr
 | [Catherine: Full Body](0100BF00112C0000/README.md) | `0100BF00112C0000` | 1.0.1a | 8.2.1 | Atlus GFD (CRI middleware) | NVN | <!-- frame-rate-note --> [60 fps mode](0100BF00112C0000/README.md#frame-rate) |
 | [Celeste](01002B30028F6000/README.md) | `01002B30028F6000` | 1.4.1.1 | 15.3.2 | MonoGame (C# → C++ by BRUTE) | NVN | — |
 | [Chained Echoes](0100C510166F0000/README.md) | `0100C510166F0000` | 1.1.1 | 14.3.0 | Unity 2020.3.36f1 IL2CPP, NintendoSDK_movie | NVN | — |
+| [Chicory: A Colorful Tale](0100DEC01622A000/README.md) | `0100DEC01622A000` | 1.0.4 (Mac opening verified) | 13.3.0 | GameMaker, NintendoSDK_movie | OpenGL ES | — |
 | [CHRONO CROSS: THE RADICAL DREAMERS EDITION](0100AC20128AC000/README.md) | `0100AC20128AC000` | 1.0.3 (Mac) | 13.3.0 | Collection launcher, Chrono Cross remaster, Radical Dreamers | NVN | — |
 | [Clubhouse Games: 51 Worldwide Classics](010047700D540000/README.md) | `010047700D540000` | 1.0.0 (base) | 9.3.1 | NintendoWare Bezel Engine 1.44.0 | NVN | — |
 | [Core Keeper](010070201D1BA000/README.md) | `010070201D1BA000` | 1.3.0.5 | 20.5.21 | Unity 6000.0.59f2 IL2CPP, FMOD | NVN | [60 fps target](010070201D1BA000/README.md#frame-rate) |
@@ -144,6 +145,7 @@ Run `python3 dm/tools/docs_games.py` after changing `fps_target`, `fps_max`, `pr
 | [DAVE THE DIVER](010097F018538000/README.md) | `010097F018538000` | 1.0.6.1267 | 20.5.29 | Unity 6000.0.52f1 IL2CPP, FMOD | NVN | [60 fps target](010097F018538000/README.md#frame-rate) |
 | [Dead Cells](0100646009FBE000/README.md) | `0100646009FBE000` | 1.25.0 | 13.3.5 | Heaps / HashLink (HL/C) | NVN | — |
 | [Deep Rock Galactic: Survivor](01003EC027CC8000/README.md) | `01003EC027CC8000` | 1.0.3 (Mac opening tested) | 21.4.11 | Unity 6000.4.12f1 IL2CPP, FMOD | NVN | [60 fps target](01003EC027CC8000/README.md#frame-rate) |
+| [DELTARUNE](0400303021AAC000/README.md) | `0400303021AAC000` | v655360 (Switch 2, Mac Chapter 1 opening tested) | 19.3.7 (Ounce) | GameMaker Studio 2 | OpenGL | — |
 | [Demon Slayer -Kimetsu no Yaiba- The Hinokami Chronicles 2](0100AD80208A8000/README.md) | `0100AD80208A8000` | 2.01 | 20.5.17 | Unreal Engine 5, CRIWARE | NVN | [60 fps target](0100AD80208A8000/README.md#frame-rate) |
 | [Devil May Cry 3 Special Edition](01007B600D5BC000/README.md) | `01007B600D5BC000` | 1.0.1 | 8.2.0 | Capcom's DMC3 engine, FMOD | NVN | — |
 | [Devil May Cry 5](0400CA902660C000/README.md) | `0400CA902660C000` | 1.1.0 (Switch 2, Mac opening tested) | 21.4.3 (Ounce) | RE Engine, Havok, Wwise | NVN2 | — |
@@ -235,6 +237,7 @@ Run `python3 dm/tools/docs_games.py` after changing `fps_target`, `fps_max`, `pr
 | [Iconoclasts](0100BC60099FE000/README.md) | `0100BC60099FE000` | 1.15p | 5.3.0 | its own engine | NVN | — |
 | [Immortals Fenyx Rising](01004A600EC0A000/README.md) | `01004A600EC0A000` | 1.3.4 (Mac prologue verified) | 10.4.0 | Ubisoft Anvil, Havok, Wwise | NVN | [60 fps target](01004A600EC0A000/README.md#frame-rate) |
 | [INSIDE](0100D2D009028000/README.md) | `0100D2D009028000` | 1.0.3 (Mac opening verified) | 3.5.2 | Unity 5.6.4p2 IL2CPP, Wwise | NVN | [60 fps target](0100D2D009028000/README.md#frame-rate) |
+| [Into The Breach](010057D00B612000/README.md) | `010057D00B612000` | 1.2.88 (Mac opening verified) | 13.3.5 | Subset Games' engine, FMOD, Lua | NVN | — |
 | [It Takes Two](010092A0172E4000/README.md) | `010092A0172E4000` | 1.0.3, 1.0.5 (Mac tested) | 13.3.5 | Unreal Engine 4 (Hazelight, AngelScript), Wwise | NVN | [60 fps target](010092A0172E4000/README.md#frame-rate) |
 | [Jack Jeanne](010036D01937E000/README.md) | `010036D01937E000` | 1.0.2 (Mac opening verified) | 14.3.0 | Unity 2020.3.36f1 IL2CPP, FMOD | NVN | — |
 | [JoJo's Bizarre Adventure: All-Star Battle R](010017A0128C4000/README.md) | `010017A0128C4000` | 2.3.3 (Mac tested) | 13.3.2 | CyberConnect2, CRIWARE | NVN | <!-- frame-rate-note --> [60 fps patch](010017A0128C4000/README.md#frame-rate) |
@@ -345,6 +348,7 @@ Run `python3 dm/tools/docs_games.py` after changing `fps_target`, `fps_max`, `pr
 | [Persona 5 Strikers](0100801011C3E000/README.md) | `0100801011C3E000` | 1.0.0 (base) | 8.3.2 | Koei Tecmo's KTGL | NVN | <!-- frame-rate-note --> [60 fps mode](0100801011C3E000/README.md#frame-rate) |
 | [Persona 5 Tactica](010087701B092000/README.md) | `010087701B092000` | 1.1.0 | 16.2.0 | Unity 2021.3.23f1 IL2CPP, CRIWARE, FMOD | NVN | [60 fps target](010087701B092000/README.md#frame-rate) |
 | [Phoenix Wright: Ace Attorney Trilogy](0100CB000A142000/README.md) | `0100CB000A142000` | 1.1.0 | 5.5.0 | Unity 2017.4.8f1 IL2CPP, FMOD | NVN | — |
+| [PICROSS S CAPCOM CLASSICS edition](01009AD023F90000/README.md) | `01009AD023F90000` | 1.0.3 | 20.5.14 | Unity 6000.0.52f1 IL2CPP, FMOD | NVN | — |
 | [Pikmin 4](0100B7C00933A000/README.md) | `0100B7C00933A000` | 1.1.1 | 10.4.8 | Unreal Engine 4.26.2 | NVN | 60 fps target, [120 fps option](0100B7C00933A000/README.md#frame-rate) |
 | [Plants vs. Zombies: Replanted](01008C50239BE000/README.md) | `01008C50239BE000` | 1.5.1 | 20.5.17 | Unity 6000.0.52f1 IL2CPP, FMOD | NVN | — |
 | [Pokémon Brilliant Diamond](0100000011D90000/README.md) | `0100000011D90000` | 1.3.0 | 11.4.3 | Unity 2019.4.27f1 IL2CPP | NVN | [60 fps target](0100000011D90000/README.md#frame-rate) |
@@ -353,6 +357,7 @@ Run `python3 dm/tools/docs_games.py` after changing `fps_target`, `fps_max`, `pr
 | [Pokémon LeafGreen Version](010034D02340E000/README.md) | `010034D02340E000` | 1.0.0 | 20.5.19 | Game Boy Advance emulator | NVN | — |
 | [Pokémon Legends: Arceus](01001F5010DFA000/README.md) | `01001F5010DFA000` | 1.1.1 | 11.4.0 | Game Freak's engine (between Sword's and Trinity) | NVN | — |
 | [Pokémon Legends: Z-A](0100F43008C44000/README.md) | `0100F43008C44000` | 2.0.2 | 19.3.11 | Game Freak's Trinity engine | NVN | <!-- frame-rate-note --> [60 fps mode](0100F43008C44000/README.md#frame-rate) |
+| [Pokémon Legends: Z-A – Nintendo Switch 2 Edition](0400F43008C44001/README.md) | `0400F43008C44001` | 2.0.2 (Switch 2) | 19.3.11 (Ounce) | Game Freak's Trinity engine | NVN2 | — |
 | [Pokémon: Let's Go, Eevee!](0100187003A36000/README.md) | `0100187003A36000` | 1.0.2 | 5.4.151 | Game Freak's engine | NVN | <!-- frame-rate-note --> [60 fps target on matching builds](0100187003A36000/README.md#frame-rate) |
 | [Pokémon: Let's Go, Pikachu!](010003F003A34000/README.md) | `010003F003A34000` | 1.0.2 (provisional Mac profile) | 5.4.151 | Game Freak's engine | NVN | <!-- frame-rate-note --> [60 fps target on matching builds](010003F003A34000/README.md#frame-rate) |
 | [Pokémon Pokopia](0400A3A01EE4C000/README.md) | `0400A3A01EE4C000` | v655360 (Switch 2) | 20.5.25 (Ounce) | Koei Tecmo's KTGL | NVN2 | — |
@@ -426,6 +431,7 @@ Run `python3 dm/tools/docs_games.py` after changing `fps_target`, `fps_max`, `pr
 | [SONIC FORCES (01001270012B6000)](01001270012B6000/README.md) | `01001270012B6000` | 1.1.0 (Mac boot only) | 1.5.0 | Hedgehog Engine 2, Havok, CRIWARE | NVN | <!-- frame-rate-note --> [60 fps target](01001270012B6000/README.md#frame-rate) |
 | [Sonic Frontiers](01004AD014BF0000/README.md) | `01004AD014BF0000` | 1.4.1 | 13.3.2 | Hedgehog Engine 2, CRIWARE | NVN | [60 fps target](01004AD014BF0000/README.md#frame-rate) |
 | [Sonic Frontiers Definitive Edition](0400921025B32000/README.md) | `0400921025B32000` | v65536 (Switch 2) | 21.4.1 (Ounce) | Hedgehog Engine 2, CRIWARE | NVN2 | — |
+| [Sonic Mania](01009AA000FAA000/README.md) | `01009AA000FAA000` | 1.04 (Mac opening verified) | 4.5.0 | Retro Engine v5 | NVN | — |
 | [SONIC PICO PARK](0100A1A029580000/README.md) | `0100A1A029580000` | 1.0.1a (Mac opening verified) | 22.2.8 | Unity 6.3 IL2CPP, FMOD | NVN | — |
 | [Sonic Racing: CrossWorlds](01006E001823C000/README.md) | `01006E001823C000` | 1.41 | 18.3.1 | Unreal Engine 5, CRIWARE | NVN | <!-- frame-rate-note --> [60 fps patch (one-player races)](01006E001823C000/README.md#frame-rate) |
 | [Sonic Superstars](01008F701C074000/README.md) | `01008F701C074000` | 1.1.8 | 16.2.0 | Unity 2021.3.25f1 IL2CPP, CRIWARE, FMOD | NVN | — |
@@ -456,6 +462,7 @@ Run `python3 dm/tools/docs_games.py` after changing `fps_target`, `fps_max`, `pr
 | [Subnautica](0100429011144000/README.md) | `0100429011144000` | 1.23.83358 | 13.3.5 | Unity 2019.4.36f1 IL2CPP, FMOD | NVN | [60 fps target](0100429011144000/README.md#frame-rate) |
 | [Subnautica: Below Zero](010014C011146000/README.md) | `010014C011146000` | 1.23.55063 | 13.3.5 | Unity 2019.4.36f1 IL2CPP, FMOD | NVN | [60 fps target](010014C011146000/README.md#frame-rate) |
 | [Suika Game](0100800015926000/README.md) | `0100800015926000` | 2.4.3 (Mac tested) | 16.2.6 | Unity 2022.3.13f1 IL2CPP, FMOD | NVN | — |
+| [Suika Game Planet](0100D3D02477A000/README.md) | `0100D3D02477A000` | 1.0.2 (Mac opening verified) | 20.5.21 | Unity 6000.3.0b6 IL2CPP, FMOD | NVN | — |
 | [SUPER BOMBERMAN R 2](0100B87017D94000/README.md) | `0100B87017D94000` | 1.3.1 | 14.3.0 | Unity 2020.3.36f1 IL2CPP, FMOD | NVN | — |
 | [Super Mario 3D All-Stars](010049900F546000/README.md) | `010049900F546000` | 1.1.4 | 10.8.1, 9.5.1 | a launcher (sead / agl), [Super Mario 64](010049900F546001/README.md) (Nintendo's N64 layer), [Super Mario Sunshine](010049900F546002/README.md) (NERD's Hagi); Galaxy is 32-bit ARM | NVN, Vulkan | — |
 | [Super Mario 3D World + Bowser's Fury](010028600EBDA000/README.md) | `010028600EBDA000` | 1.2.2 | 10.4.0 | Nintendo EPD (sead / agl, NintendoWare) | NVN | — |
@@ -490,6 +497,7 @@ Run `python3 dm/tools/docs_games.py` after changing `fps_target`, `fps_max`, `pr
 | [The Legend of Heroes: Trails from Zero](01001920156C2000/README.md) | `01001920156C2000` | 1.5.8 (Mac opening verified) | 22.2.8 | Yamaneko, DXVK 1.9.1 | Vulkan | — |
 | [The Legend of Heroes: Trails into Reverie](01008CB0156BC000/README.md) | `01008CB0156BC000` | 1.0.4 | 14.3.0 | PhyreEngine (PH3 Switch port) | NVN | <!-- frame-rate-note --> [60 fps target](01008CB0156BC000/README.md#frame-rate) |
 | [The Legend of Zelda: Breath of the Wild](01007EF00011E000/README.md) | `01007EF00011E000` | 1.9.0 | 20.5.22 | Nintendo EPD (sead / agl / gsys / ksys, Havok) | NVN | [60 fps target](01007EF00011E000/README.md#frame-rate) |
+| [The Legend of Zelda: Breath of the Wild – Nintendo Switch 2 Edition](04007EF00011E001/README.md) | `04007EF00011E001` | 1.9.0 (Switch 2, Mac opening tested) | 20.5.22 (Ounce) | Nintendo EPD (sead / agl / gsys / ksys, Havok) | NVN2 | — |
 | [The Legend of Zelda: Echoes of Wisdom](01008CF01BAAC000/README.md) | `01008CF01BAAC000` | 1.1.0 | 20.5.1 | NintendoWare (G3d / Ui2d / Vfx) | NVN | — |
 | [The Legend of Zelda: Link's Awakening](01006BB00C6F0000/README.md) | `01006BB00C6F0000` | 1.1.0 | 8.2.0 | Grezzo's engine on NintendoWare | NVN | — |
 | [The Legend of Zelda: Ocarina of Time](0400486024DEC000/README.md) | `0400486024DEC000` | 1.1.1 (Switch 2) | 22.2.8 (Ounce) | Nintendo EPD's sead, agl, gsys, Havok, CRIWARE | NVN2 | [60 fps target](0400486024DEC000/README.md#frame-rate) |

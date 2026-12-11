@@ -33,6 +33,7 @@ The full [tested games table](dm/games/README.md#games) includes original Switch
 These Switch 2 games have passed Mac gameplay testing. Build them from a [`.nup` file or a dump folder](#switch-2-games):
 
 - [Cyberpunk 2077](dm/games/0400DDB020648000/README.md)
+- [DELTARUNE](dm/games/0400303021AAC000/README.md) — Chapter 1 opening tested
 - [Devil May Cry 5](dm/games/0400CA902660C000/README.md) — opening tested
 - [Donkey Kong Bananza](dm/games/040074A01BF12000/README.md)
 - [eFootball Kick-Off!](dm/games/0400984020BE8000/README.md) — opening and training pitch tested with the Mac development build
@@ -51,7 +52,7 @@ These Switch 2 games have passed Mac gameplay testing. Build them from a [`.nup`
 - [Nintendo Switch Sports Resort](dm/games/04008E001F098000/README.md)
 - [Orbitals](dm/games/040032B023CA4000/README.md) — two players: a controller for player 2
 - [Persona 3 Reload](dm/games/040091C0232EE000/README.md) — opening and Iwatodai Station tested with the Mac development build
-- [Pokémon Legends: Z-A – Nintendo Switch 2 Edition](dm/games/0100F43008C44000/README.md#nintendo-switch-2-edition) — opening and Lumiose Station tested
+- [Pokémon Legends: Z-A – Nintendo Switch 2 Edition](dm/games/0400F43008C44001/README.md) — opening and Lumiose Station tested
 - [Pokémon Pokopia](dm/games/0400A3A01EE4C000/README.md)
 - [PRAGMATA](dm/games/0400C76024710000/README.md)
 - [Red Dead Redemption: Nintendo Switch 2 Edition](dm/games/040000B0196AA000/README.md)
@@ -62,6 +63,7 @@ These Switch 2 games have passed Mac gameplay testing. Build them from a [`.nup`
 - [Stellar Blade Complete Edition](dm/games/0400341027E14000/README.md) — opening tested with the Mac development build
 - [Super Mario Bros. Wonder – Nintendo Switch 2 Edition + Meetup in Bellabel Park](dm/games/040015100B514001/README.md)
 - [The Elder Scrolls V: Skyrim Anniversary Edition](dm/games/04008C6024BB4000/README.md) — opening tested
+- [The Legend of Zelda: Breath of the Wild – Nintendo Switch 2 Edition](dm/games/04007EF00011E001/README.md) — Shrine of Resurrection opening tested with the Mac development build
 - [The Legend of Zelda: Ocarina of Time](dm/games/0400486024DEC000/README.md)
 - [The Legend of Zelda: Tears of the Kingdom – Nintendo Switch 2 Edition](dm/games/0400F2C0115B6001/README.md) — prologue tested
 - [The Witcher 3: Wild Hunt — Nintendo Switch 2 Edition](dm/games/040012F028BC2000/README.md)
