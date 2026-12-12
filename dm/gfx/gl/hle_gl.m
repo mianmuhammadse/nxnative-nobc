@@ -177,6 +177,9 @@ enum {
     GL_DEPTH_STENCIL_ATTACHMENT = 0x821a,
     GL_BLEND_COLOR = 0x8005, GL_SAMPLE_MASK = 0x8e51, GL_MAX_SAMPLE_MASK_WORDS = 0x8e59,
     GL_QUERY_RESULT = 0x8866, GL_QUERY_RESULT_AVAILABLE, GL_SAMPLES_PASSED = 0x8914, GL_TIMESTAMP = 0x8e28,
+    GL_READ_ONLY = 0x88b8, GL_WRITE_ONLY = 0x88b9, GL_READ_WRITE = 0x88ba,
+    GL_PIXEL_PACK_BUFFER = 0x88eb, GL_PIXEL_UNPACK_BUFFER = 0x88ec, GL_PIXEL_PACK_BUFFER_BINDING = 0x88ed, GL_PIXEL_UNPACK_BUFFER_BINDING = 0x88ef,
+    GL_GEOMETRY_SHADER = 0x8dd9,
     GL_ANY_SAMPLES_PASSED = 0x8c2f, GL_ANY_SAMPLES_PASSED_CONSERVATIVE = 0x8d6a,
     GL_CW = 0x900, GL_CCW, GL_POINT_SIZE = 0xb11, GL_POINT_SIZE_RANGE, GL_CULL_FACE_MODE = 0xb45, GL_FRONT_FACE, GL_SCISSOR_BOX = 0xc10, GL_PACK_ALIGNMENT = 0xd05,
     GL_MAX_VIEWPORT_DIMS = 0xd3a, GL_COLOR = 0x1800, GL_DEPTH, GL_STENCIL, GL_ZERO = 0, GL_ONE = 1,
@@ -486,7 +489,7 @@ static void *name_at(void ***tab, uint32_t *n, uint32_t *cap, uint32_t k, size_t
 // use: serial of the last command buffer that read it; immutable: made by glBufferStorage (LÖVE's persistently mapped streams), never orphaned, the game keeps a pointer into it.
 // created: made by glCreateBuffers or bound at least once (DSA rejects names that glGenBuffers only reserved);
 // refs: 1 for the name-table slot (g_bufs) plus one per live context binding, VAO binding or buffer-texture attachment (OpenGL §5.1.3).
-typedef struct { __strong id<MTLBuffer> mb; size_t size; uint64_t use; int immutable; uint8_t dynamic_storage, created; unsigned refs; } buf_t;
+typedef struct { __strong id<MTLBuffer> mb; size_t size; uint64_t use, write_use; int immutable; uint8_t dynamic_storage, created; unsigned refs; } buf_t;
 typedef struct { GLuint name; buf_t *obj; } buf_bind_t;
 NAMES(buf_t, g_bufs, g_nbufs, g_capbufs)
 static buf_t *buf_of(GLuint n) { return n && n < g_nbufs ? g_bufs[n] : NULL; }
@@ -581,7 +584,7 @@ typedef struct { char name[96]; int blk; uint32_t off; uint16_t count, stride, m
 // vs, fs: the attached shaders, each counted in its refs; deleted: glDeleteProgram flagged it while current (it goes at the next glUseProgram of another);
 // what the link took from them (si, fn, the uniform table) is the program's own, so attaching, detaching or deleting a shader later leaves the linked program as it is
 typedef struct {
-    GLuint vs, fs; int linked, deleted, validated; char validation_log[160]; const shinfo *si[2]; __strong id<MTLFunction> fn[2], no_depth;
+    GLuint vs, fs, other; int linked, deleted, validated; char validation_log[160]; const shinfo *si[2]; __strong id<MTLFunction> fn[2], no_depth;
     int nu; puni_t *u; uint8_t *ub[2]; uint64_t ub_gen[2]; uint32_t serial;
     __strong id<MTLArgumentEncoder> ae[2]; __strong id<MTLBuffer> ub_buf[2]; size_t ub_off[2]; uint64_t ub_serial[2], ub_written_gen[2];
     pent_t *pc; int npc, cappc;
@@ -620,7 +623,7 @@ typedef struct { GLenum func, fail, zfail, pass; GLint ref; GLuint mask, wmask; 
 #define STFACE0 {0x207 /* ALWAYS */, GL_KEEP, GL_KEEP, GL_KEEP, 0, 0xffffffff, 0xffffffff}
 #define NCLIP 8
 typedef struct {
-    buf_bind_t array_buf, uniform_buf, texture_buf, unpack_buf;
+    buf_bind_t array_buf, uniform_buf, texture_buf, pack_buf, unpack_buf;
     GLuint rb, fb, read_fb, prog, vao; int unit;
     struct { buf_bind_t buf; GLintptr off; GLsizeiptr size; } ubo[NUBO];   // glBindBufferRange / Base (size 0: the whole buffer)
     struct { GLuint t2d, tcube, t3d, t2da, tbuf, samp; } units[NUNITS];   // samp: the sampler object bound to the unit (glBindSampler), 0 for the texture's own parameters
@@ -649,6 +652,7 @@ static void state_release_buffers(gl_state *s) {
     buf_bind_set(&s->array_buf, 0, NULL);
     buf_bind_set(&s->uniform_buf, 0, NULL);
     buf_bind_set(&s->texture_buf, 0, NULL);
+    buf_bind_set(&s->pack_buf, 0, NULL);
     buf_bind_set(&s->unpack_buf, 0, NULL);
     for (int i = 0; i < NUBO; i++) {
         buf_bind_set(&s->ubo[i].buf, 0, NULL);
@@ -2022,6 +2026,7 @@ static void cap_set(GLenum cap, int on) {
     }
     if (cap == 0x809d /* MULTISAMPLE */ || cap == 0x8642 /* PROGRAM_POINT_SIZE */ || cap == 0x884f /* TEXTURE_CUBE_MAP_SEAMLESS */
         || cap == 0x864f /* DEPTH_CLAMP: Metal clamps to the depth range already */
+        || cap == 0x0b20 /* LINE_SMOOTH: Metal has no separate smoothed-line rasterizer */
         || cap == 0x92e0 /* DEBUG_OUTPUT */ || cap == 0x8242 /* DEBUG_OUTPUT_SYNCHRONOUS */) return;
     static GLenum seen[32]; static int n;
     for (int i = 0; i < n; i++) if (seen[i] == cap) return;
@@ -2352,7 +2357,8 @@ GL(glGetIntegerv, void, GLenum p, GLint *v) {
         case 0x8894: *v = S.array_buf.name; return;   // ARRAY_BUFFER_BINDING
         case 0x8895: *v = cur_vao()->ebo.name; return;   // ELEMENT_ARRAY_BUFFER_BINDING
         case 0x8a28: *v = S.uniform_buf.name; return;   // UNIFORM_BUFFER_BINDING
-        case 0x88ef: *v = S.unpack_buf.name; return;    // PIXEL_UNPACK_BUFFER_BINDING
+        case GL_PIXEL_PACK_BUFFER_BINDING: *v = S.pack_buf.name; return;
+        case GL_PIXEL_UNPACK_BUFFER_BINDING: *v = S.unpack_buf.name; return;
         case 0x85b5: *v = S.vao; return;   // VERTEX_ARRAY_BINDING
         case 0x8069: *v = S.units[S.unit].t2d; return;   // TEXTURE_BINDING_2D
         case GL_TEXTURE_BINDING_CUBE_MAP: *v = S.units[S.unit].tcube; return;
@@ -2420,6 +2426,7 @@ GL(glDeleteBuffers, void, GLsizei n, const GLuint *b) {
         if (S.uniform_buf.obj == x) buf_bind_set(&S.uniform_buf, 0, NULL);
         if (v->ebo.obj == x) buf_bind_set(&v->ebo, 0, NULL);
         if (S.texture_buf.obj == x) buf_bind_set(&S.texture_buf, 0, NULL);
+        if (S.pack_buf.obj == x) buf_bind_set(&S.pack_buf, 0, NULL);
         if (S.unpack_buf.obj == x) buf_bind_set(&S.unpack_buf, 0, NULL);
         for (int j = 0; j < NUBO; j++) if (S.ubo[j].buf.obj == x) {
             buf_bind_set(&S.ubo[j].buf, 0, NULL); S.ubo[j].off = 0; S.ubo[j].size = 0;
@@ -2434,7 +2441,8 @@ GL(glBindBuffer, void, GLenum target, GLuint b) {
     else if (target == GL_ELEMENT_ARRAY_BUFFER) buf_bind_set(&cur_vao()->ebo, b, obj);
     else if (target == GL_UNIFORM_BUFFER) buf_bind_set(&S.uniform_buf, b, obj);
     else if (target == GL_TEXTURE_BUFFER) buf_bind_set(&S.texture_buf, b, obj);
-    else if (target == 0x88ec) buf_bind_set(&S.unpack_buf, b, obj);   // PIXEL_UNPACK_BUFFER
+    else if (target == GL_PIXEL_PACK_BUFFER) buf_bind_set(&S.pack_buf, b, obj);
+    else if (target == GL_PIXEL_UNPACK_BUFFER) buf_bind_set(&S.unpack_buf, b, obj);
     else { RED1("glBindBuffer target %#x not implemented", target); return; }
     if (obj) obj->created = 1;
 }
@@ -2453,7 +2461,7 @@ GL(glBindBufferBase, void, GLenum target, GLuint index, GLuint b) { ubo_bind(tar
 static buf_t *bound_buf(GLenum target) {
     return target == GL_ARRAY_BUFFER ? S.array_buf.obj : target == GL_ELEMENT_ARRAY_BUFFER ? cur_vao()->ebo.obj :
            target == GL_UNIFORM_BUFFER ? S.uniform_buf.obj : target == GL_TEXTURE_BUFFER ? S.texture_buf.obj :
-           target == 0x88ec ? S.unpack_buf.obj : NULL;
+           target == GL_PIXEL_PACK_BUFFER ? S.pack_buf.obj : target == GL_PIXEL_UNPACK_BUFFER ? S.unpack_buf.obj : NULL;
 }
 static int buf_usage_valid(GLenum usage) {
     return (usage >= 0x88e0 && usage <= 0x88e2) || (usage >= 0x88e4 && usage <= 0x88e6) || (usage >= 0x88e8 && usage <= 0x88ea);   // STREAM/STATIC/DYNAMIC _DRAW/_READ/_COPY
@@ -2462,11 +2470,11 @@ static int buf_usage_valid(GLenum usage) {
 static void buf_data(buf_t *b, GLsizeiptr size, const void *data, const char *fn) {
     if (size < 0) { gl_error_at(GL_INVALID_VALUE, fn); return; }
     if (b->immutable) { gl_error_at(GL_INVALID_OPERATION, fn); return; }
-    if (size == 0) { b->mb = nil; b->size = 0; return; }
+    if (size == 0) { b->mb = nil; b->size = 0; b->use = 0; b->write_use = 0; return; }
     @autoreleasepool {
         if (!b->mb || b->mb.length < (NSUInteger)size || b->use > atomic_load(&g_done) || b->mb.length > (NSUInteger)size * 2 + 4096)
             b->mb = [g_dev newBufferWithLength:(size + 15) & ~(GLsizeiptr)15 options:MTLResourceStorageModeShared];
-        b->size = size; b->use = 0;
+        b->size = size; b->use = 0; b->write_use = 0;
         if (data) memcpy(b->mb.contents, data, size); else memset(b->mb.contents, 0, size);
     }
 }
@@ -2504,7 +2512,7 @@ static int sync_wait(id<MTLSharedEvent> event, uint64_t serial, uint64_t timeout
 static uint64_t g_map_wait_ns = 10000000000ull;   // 10 s cap on synchronized buffer GPU waits
 // Submit the recording command buffer only when it holds b's last use, then wait for that serial before modifying b's shared memory.
 static int buf_wait_gpu(buf_t *b, const char *fn, GLenum target, GLintptr off, GLsizeiptr len) {
-    uint64_t serial = b->use;
+    uint64_t serial = b->use > b->write_use ? b->use : b->write_use;
     if (serial >= g_serial) {
         dm_gfx_enter();
         if (g_cb) cb_commit();
@@ -2515,7 +2523,7 @@ static int buf_wait_gpu(buf_t *b, const char *fn, GLenum target, GLintptr off, G
         gl_error_at(GL_OUT_OF_MEMORY, fn);
         return 0;
     }
-    b->use = 0;
+    b->use = 0; b->write_use = 0;
     return 1;
 }
 // In command order: mutable buffers in flight orphan into a copy; permitted immutable storage keeps its MTLBuffer stable and waits for its last-use serial
@@ -2524,7 +2532,10 @@ static void buf_subdata(buf_t *b, GLintptr off, GLsizeiptr size, const void *dat
     if (off < 0 || size < 0 || (size_t)off > b->size || (size_t)size > b->size - (size_t)off) { RED1("%s(%#x, %ld, %ld) outside the buffer", fn, tag, (long)off, (long)size); gl_error_at(GL_INVALID_VALUE, fn); return; }
     if (b->immutable && !b->dynamic_storage) { gl_error_at(GL_INVALID_OPERATION, fn); return; }   // OpenGL 4.6 Core §6.2: forbidden even when size == 0
     if (!size) return;
-    if (b->use > atomic_load(&g_done)) {
+    uint64_t done = atomic_load(&g_done);
+    if (b->write_use > done) {
+        if (!buf_wait_gpu(b, fn, tag, off, size)) return;
+    } else if (b->use > done) {
         if (b->immutable) {
             if (!buf_wait_gpu(b, fn, tag, off, size)) return;
         } else {
@@ -2543,19 +2554,37 @@ GLB(glNamedBufferSubData, void, GLuint name, GLintptr off, GLsizeiptr size, cons
     buf_subdata(b, off, size, data, __func__, name);
 }
 // The mapping is the MTLBuffer's own memory: a persistent or unsynchronized mapping is the game's to fence; invalidating a whole mutable buffer in flight orphans it, as glBufferData does;
-// an ordinary synchronized write map submits the recording command buffer when needed and waits for the buffer's last-use serial before returning writable memory.
+// an ordinary synchronized write map (or a read map after a GPU write such as a PIXEL_PACK_BUFFER readback) submits the recording command buffer when needed and waits for the buffer's last-use serial.
 static void *buf_map(buf_t *b, GLintptr off, GLsizeiptr len, GLbitfield access, const char *fn, GLenum tag) {
     if (!b || !b->mb) { RED1("%s(%#x, %ld, %ld) with no buffer storage", fn, tag, (long)off, (long)len); gl_error_at(GL_INVALID_OPERATION, fn); return NULL; }
     if (off < 0 || len <= 0 || (size_t)off > b->size || (size_t)len > b->size - (size_t)off) { RED1("%s(%#x, %ld, %ld) outside the buffer", fn, tag, (long)off, (long)len); gl_error_at(GL_INVALID_VALUE, fn); return NULL; }
-    if (b->use > atomic_load(&g_done) && (access & GL_MAP_WRITE_BIT)) {
+    uint64_t done = atomic_load(&g_done);
+    if ((b->use > done && (access & GL_MAP_WRITE_BIT)) || (b->write_use > done && (access & GL_MAP_READ_BIT))) {
         if (!b->immutable && (access & GL_MAP_INVALIDATE_BUFFER_BIT) && !(access & GL_MAP_READ_BIT)) {
             @autoreleasepool { b->mb = [g_dev newBufferWithLength:b->mb.length options:MTLResourceStorageModeShared]; }
-            b->use = 0;
+            b->use = 0; b->write_use = 0;
         } else if (!(access & (GL_MAP_PERSISTENT_BIT | GL_MAP_UNSYNCHRONIZED_BIT))) {
             if (!buf_wait_gpu(b, fn, tag, off, len)) return NULL;
         }
     }
     return (uint8_t *)b->mb.contents + off;
+}
+static GLbitfield map_access_bits(GLenum access, const char *fn) {
+    if (access == GL_READ_ONLY) return GL_MAP_READ_BIT;
+    if (access == GL_WRITE_ONLY) return GL_MAP_WRITE_BIT;
+    if (access == GL_READ_WRITE) return GL_MAP_READ_BIT | GL_MAP_WRITE_BIT;
+    gl_error_at(GL_INVALID_ENUM, fn); return 0;
+}
+GLB(glMapBuffer, void *, GLenum target, GLenum access) {
+    GLbitfield bits = map_access_bits(access, __func__); if (!bits) return NULL;
+    buf_t *b = bound_buf(target);
+    return buf_map(b, 0, b ? (GLsizeiptr)b->size : 0, bits, __func__, target);
+}
+GLB(glMapNamedBuffer, void *, GLuint name, GLenum access) {
+    GLbitfield bits = map_access_bits(access, __func__); if (!bits) return NULL;
+    buf_t *b = buf_of(name);
+    if (!b || !b->created) { gl_error(GL_INVALID_OPERATION); return NULL; }
+    return buf_map(b, 0, (GLsizeiptr)b->size, bits, __func__, name);
 }
 GLB(glMapBufferRange, void *, GLenum target, GLintptr off, GLsizeiptr len, GLbitfield access) {
     return buf_map(bound_buf(target), off, len, access, __func__, target);
@@ -2571,12 +2600,13 @@ GL(glUnmapNamedBuffer, uint32_t, GLuint name) {
     if (!b || !b->created) { gl_error(GL_INVALID_OPERATION); return 0; }
     return 1;
 }
-GL(glGetBufferSubData, void, GLenum target, GLintptr off, GLsizeiptr size, void *data) {
+GLB(glGetBufferSubData, void, GLenum target, GLintptr off, GLsizeiptr size, void *data) {
     buf_t *b = bound_buf(target);
     if (!b || !b->mb) { gl_error(GL_INVALID_OPERATION); return; }
     if (off < 0 || size < 0 || (size_t)off > b->size || (size_t)size > b->size - (size_t)off) {
         gl_error(GL_INVALID_VALUE); return;
     }
+    if (size && b->write_use > atomic_load(&g_done) && !buf_wait_gpu(b, __func__, target, off, size)) return;
     if (size) memcpy(data, (const uint8_t *)b->mb.contents + off, size);
 }
 GL(glFlushMappedBufferRange, void, GLenum target, GLintptr off, GLsizeiptr len) { (void)target; (void)off; (void)len; }   // shared memory: nothing to flush
@@ -3899,7 +3929,9 @@ static void readpix_impl(const readpix_args *a) __attribute__((used));
 BIGSTUB(readpix_impl);
 static void readpix_impl(const readpix_args *a) {
     @autoreleasepool {
-        if (!a->data || (!a->target && (a->w <= 0 || a->h <= 0))) return;
+        buf_t *pb = S.pack_buf.obj;
+        const char *fn = a->target ? "glGetTexImage" : "glReadPixels";
+        if ((!pb && !a->data) || (!a->target && (a->w <= 0 || a->h <= 0))) return;
         int lv, sl;
         id<MTLTexture> src;
         readpix_args tex = *a;
@@ -3922,6 +3954,8 @@ static void readpix_impl(const readpix_args *a) {
             (pf == MTLPixelFormatBC1_RGBA || pf == MTLPixelFormatBC2_RGBA || pf == MTLPixelFormatBC3_RGBA || pf == MTLPixelFormatBC4_RUnorm);
         decompress &= a->format == GL_RGBA && a->type == GL_UNSIGNED_BYTE;
         if (a->format == GL_RGBA && a->type == GL_UNSIGNED_BYTE && (pf == MTLPixelFormatRGBA8Unorm || pf == MTLPixelFormatRGBA8Unorm_sRGB || bgra)) bytes = 4;
+        if (a->format == GL_RGBA && a->type == GL_HALF_FLOAT && pf == MTLPixelFormatRGBA16Float) bytes = 8;
+        if (a->format == GL_RGBA && a->type == GL_FLOAT && pf == MTLPixelFormatRGBA32Float) bytes = 16;
         if (decompress) bytes = 4;
         if (a->format == GL_RED_INTEGER && a->type == GL_UNSIGNED_SHORT && pf == MTLPixelFormatR16Uint) bytes = 2;
         if (a->type == GL_UNSIGNED_INT) {
@@ -3929,18 +3963,39 @@ static void readpix_impl(const readpix_args *a) {
             if (a->format == GL_RGBA_INTEGER && pf == MTLPixelFormatRGBA32Uint) bytes = 16;
         }
         if (!bytes) {
-            RED1("%s(%#x, %#x) of a %lu image not implemented", a->target ? "glGetTexImage" : "glReadPixels",
+            RED1("%s(%#x, %#x) of a %lu image not implemented", fn,
                  a->format, a->type, src ? (unsigned long)src.pixelFormat : 0ul); return;
         }
+        size_t pitch = (size_t)a->w * bytes;
+        size_t dp = (pitch + S.pack_align - 1) / S.pack_align * S.pack_align;
+        size_t pbo_off = pb ? (size_t)(uintptr_t)a->data : 0;
+        if (pb) {
+            size_t need = (size_t)(a->h - 1) * dp + pitch;
+            if (!pb->mb || pbo_off > pb->size || need > pb->size - pbo_off) { gl_error_at(GL_INVALID_OPERATION, fn); return; }
+        }
         if (g_pend_clear.bits) clears_flush();
-        size_t pitch = (size_t)a->w * bytes; id<MTLBuffer> out = [g_dev newBufferWithLength:pitch * a->h options:MTLResourceStorageModeShared];
-        if (!out) { gl_error_at(GL_OUT_OF_MEMORY, a->target ? "glGetTexImage" : "glReadPixels"); return; }
+        // Direct GPU blit into GL_PIXEL_PACK_BUFFER avoids stalling the frame on double-buffered async readbacks (Barony's HDR exposure PBOs);
+        // glMapBuffer / glMapBufferRange / glGetBufferSubData synchronize on pb->write_use when the CPU reads the buffer.
+        if (pb && !bgra && !decompress && dp == pitch) {
+            dm_gfx_enter();
+            pass_end();
+            id<MTLCommandBuffer> cb = cb_get();
+            id<MTLBlitCommandEncoder> b = [cb blitCommandEncoder];
+            [b copyFromTexture:src sourceSlice:sl sourceLevel:lv sourceOrigin:MTLOriginMake(a->x, a->y, 0) sourceSize:MTLSizeMake(a->w, a->h, 1) toBuffer:pb->mb destinationOffset:pbo_off
+                destinationBytesPerRow:pitch destinationBytesPerImage:pitch * a->h];
+            [b endEncoding];
+            pb->use = pb->write_use = g_serial;
+            dm_gfx_leave();
+            return;
+        }
+        id<MTLBuffer> out = [g_dev newBufferWithLength:pitch * a->h options:MTLResourceStorageModeShared];
+        if (!out) { gl_error_at(GL_OUT_OF_MEMORY, fn); return; }
         static id<MTLComputePipelineState> decode;
         if (decompress && !decode) {
-            id<MTLFunction> fn = [g_util newFunctionWithName:@"read_bc_rgba8"];
-            if (!fn) { RED1("compressed texture readback kernel is missing"); return; }
+            id<MTLFunction> fn_dec = [g_util newFunctionWithName:@"read_bc_rgba8"];
+            if (!fn_dec) { RED1("compressed texture readback kernel is missing"); return; }
             NSError *error = nil;
-            decode = [g_dev newComputePipelineStateWithFunction:fn error:&error];
+            decode = [g_dev newComputePipelineStateWithFunction:fn_dec error:&error];
             if (!decode) { RED1("compressed texture readback: %s", error.localizedDescription.UTF8String); return; }
         }
         dm_gfx_enter();
@@ -3962,9 +4017,10 @@ static void readpix_impl(const readpix_args *a) {
         cb_commit(); [cb waitUntilCompleted];
         dm_gfx_leave();
         if (cb.status != MTLCommandBufferStatusCompleted) return;
-        size_t dp = (pitch + S.pack_align - 1) / S.pack_align * S.pack_align;
+        uint8_t *dst = pb ? (uint8_t *)pb->mb.contents + pbo_off : (uint8_t *)a->data;
+        if (pb) pb->write_use = 0;
         for (GLsizei r = 0; r < a->h; r++) {
-            uint8_t *d = (uint8_t *)a->data + r * dp; const uint8_t *s = (const uint8_t *)out.contents + r * pitch;
+            uint8_t *d = dst + r * dp; const uint8_t *s = (const uint8_t *)out.contents + r * pitch;
             if (!bgra) memcpy(d, s, pitch);
             else for (GLsizei x = 0; x < a->w; x++) { d[4 * x] = s[4 * x + 2]; d[4 * x + 1] = s[4 * x + 1]; d[4 * x + 2] = s[4 * x]; d[4 * x + 3] = s[4 * x + 3]; }
         }
@@ -4149,6 +4205,11 @@ GLB(glCompileShader, void, GLuint sh) {
     g_compiles++;
     uint8_t h[CC_SHA256_DIGEST_LENGTH]; CC_SHA256(s->src, (CC_LONG)s->len, h);
     for (int i = 0; i < 8; i++) snprintf(s->key + 2 * i, 3, "%02x", h[i]);
+    if (s->type != GL_VERTEX_SHADER && s->type != GL_FRAGMENT_SHADER) {
+        s->si = NULL; s->fn = nil; s->no_depth = nil; s->compiled = 0;
+        RED1("shader stage %#x (%s) is not implemented", s->type, s->key);
+        return;
+    }
     int frag = s->type == GL_FRAGMENT_SHADER;
     s->si = sh_find(s->key, frag);
     @autoreleasepool {
@@ -4200,16 +4261,16 @@ GL(glDeleteShader, void, GLuint sh) {
 GL(glAttachShader, void, GLuint pr, GLuint sh) {
     if (!SP_CHECK(pr, 1) || !SP_CHECK(sh, 0)) return;
     prog_t *p = prog_of(pr); shader_t *s = shader_of(sh);
-    GLuint *slot = s->type == GL_VERTEX_SHADER ? &p->vs : &p->fs;
+    GLuint *slot = s->type == GL_VERTEX_SHADER ? &p->vs : s->type == GL_FRAGMENT_SHADER ? &p->fs : &p->other;
     if (*slot == sh) { gl_error(GL_INVALID_OPERATION); return; }
-    if (*slot) RED1("program %u: a second %s shader (%u) replaces the first (%u): desktop GL links both, the shader tables have one per stage", pr, s->type == GL_VERTEX_SHADER ? "vertex" : "fragment", sh, *slot);
+    if (*slot && (slot == &p->vs || slot == &p->fs)) RED1("program %u: a second %s shader (%u) replaces the first (%u): desktop GL links both, the shader tables have one per stage", pr, s->type == GL_VERTEX_SHADER ? "vertex" : "fragment", sh, *slot);
     shader_release(slot); *slot = sh; s->refs++;
 }
 GL(glDetachShader, void, GLuint pr, GLuint sh) {
     if (!SP_CHECK(pr, 1) || !SP_CHECK(sh, 0)) return;
     prog_t *p = prog_of(pr);
     OLOG("DetachShader %u from %u", sh, pr);
-    if (p->vs == sh) shader_release(&p->vs); else if (p->fs == sh) shader_release(&p->fs); else gl_error(GL_INVALID_OPERATION);   // not attached to it
+    if (p->vs == sh) shader_release(&p->vs); else if (p->fs == sh) shader_release(&p->fs); else if (p->other == sh) shader_release(&p->other); else gl_error(GL_INVALID_OPERATION);   // not attached to it
 }
 static void prog_clear(prog_t *p) {
     for (int i = 0; i < p->nu; i++) free(p->u[i].array_units);
@@ -4226,6 +4287,11 @@ GLB(glLinkProgram, void, GLuint pr) {
     if (!SP_CHECK(pr, 1)) return;
     prog_t *p = prog_of(pr);
     prog_clear(p);
+    if (p->other) {
+        shader_t *os = shader_of(p->other);
+        RED1("program %u: unsupported shader stage %#x attached, its draws are skipped", pr, os ? os->type : 0u);
+        return;
+    }
     shader_t *vs = shader_of(p->vs), *fs = shader_of(p->fs);
     // A program with a vertex shader alone links in desktop GL: its draws rasterize and write depth and stencil, their colour is undefined (DOOM 3's shadow volumes,
     // drawn with colour writes off). Its fragment stage is the empty one here, and its pipelines have no fragment function and write no colour (pso_get)
@@ -4350,7 +4416,7 @@ GL(glGetProgramiv, void, GLuint pr, GLenum p, GLint *v) {
         }
         case 0x8a35: { int m = 0; for (int i = 0; i < x->nblk; i++) m = (int)umax(m, (uint32_t)strlen(x->blk[i].name) + 1); *v = m; return; }   // ACTIVE_UNIFORM_BLOCK_MAX_NAME_LENGTH
         case 0x8a36: *v = x->nblk; return;   // ACTIVE_UNIFORM_BLOCKS
-        case GL_ATTACHED_SHADERS: *v = (x->vs != 0) + (x->fs != 0); return;
+        case GL_ATTACHED_SHADERS: *v = (x->vs != 0) + (x->fs != 0) + (x->other != 0); return;
         case GL_ACTIVE_ATTRIBUTES:
         case GL_ACTIVE_ATTRIBUTE_MAX_LENGTH: {
             const shinfo *vs = x->linked ? x->si[0] : NULL;
@@ -4365,7 +4431,7 @@ GL(glGetProgramiv, void, GLuint pr, GLenum p, GLint *v) {
     RED1("glGetProgramiv(%#x) not implemented", p); *v = 0;
 }
 static void prog_free(GLuint pr) {   // the program goes, and its attachments with it
-    prog_t *p = &g_sps[pr]->p; prog_clear(p); shader_release(&p->vs); shader_release(&p->fs); free(g_sps[pr]); g_sps[pr] = NULL;
+    prog_t *p = &g_sps[pr]->p; prog_clear(p); shader_release(&p->vs); shader_release(&p->fs); shader_release(&p->other); free(g_sps[pr]); g_sps[pr] = NULL;
 }
 static int program_current(GLuint name);
 // As in GL, the current program deleted stays in use, its draws going on, until another is made current

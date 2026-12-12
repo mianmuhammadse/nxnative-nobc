@@ -45,6 +45,8 @@ static void front_ios_notify_ask(void);
 static void front_ios_power_watch(void);
 static void screen_refresh(void);
 static void front_ios_audio_watch(void);
+static void front_ios_audio_mute_changed(void);
+static UILabel *front_ios_fps_label(void);
 
 @interface DmGameView : UIView
 @property (nonatomic) CGFloat maxPixelWidth;   // 0: the screen's own pixels; a TV caps the drawable at 1920 across (tv_attach)
@@ -221,6 +223,8 @@ static void launcher_done(void) { [g_root startGame]; }
     [self.view setNeedsLayout]; [self.view layoutIfNeeded];
     UIApplication.sharedApplication.idleTimerDisabled = YES;
     tv_attach();   // a TV connected while the launcher showed
+    const char *mute = getenv("DM_AUDIO_MUTE");
+    if (mute) dm_audio_mute_set(atoi(mute) != 0);
     { extern void dm_discord_game_started(void); dm_discord_game_started(); }   // fork: discord (DiscordPresence.mm, docs/fork-discord.md)
     front_ios_boot();
 }
@@ -381,6 +385,15 @@ bool dm_setting_live(const char *env, const char *value) {
     if (!strcmp(env, "DM_SHOW_FPS")) { if (value) [g_root showFPS:atoi(value) != 0]; return true; }
     if (!strcmp(env, "DM_TOUCH_HAPTICS")) { if (value) dm_gamepad_touch_feedback(atoi(value) != 0); return true; }
     if (!strcmp(env, "DM_RUMBLE")) { if (value) { dm_haptics_set_enabled(atoi(value) != 0); LOG("front end: game rumble %s (in-game menu)", atoi(value) ? "on" : "off"); } return true; }
+    if (!strcmp(env, "DM_AUDIO_MUTE")) {
+        if (value) {
+            int m = atoi(value) != 0;
+            dm_audio_mute_set(m);
+            LOG("front end: sound %s (in-game menu)", m ? "muted" : "unmuted");
+            front_ios_audio_mute_changed();
+        }
+        return true;
+    }
     return false;
 }
 @interface DmTVSceneDelegate : UIResponder <UIWindowSceneDelegate>
@@ -866,7 +879,9 @@ static void front_ios_audio_channels(AVAudioSession *s) {
 }
 void front_ios_audio_session(void) {
     AVAudioSession *s = AVAudioSession.sharedInstance; NSError *e = nil;
-    if (![s setCategory:AVAudioSessionCategoryPlayback error:&e]) LOG("[RED] audio session category could not be set: %s", e.localizedDescription.UTF8String);
+    // Mix with other apps while muted so music or podcasts keep playing; otherwise keep exclusive Playback so the ring/silent switch does not mute the game.
+    AVAudioSessionCategoryOptions opts = dm_audio_muted() ? AVAudioSessionCategoryOptionMixWithOthers : 0;
+    if (![s setCategory:AVAudioSessionCategoryPlayback withOptions:opts error:&e]) LOG("[RED] audio session category could not be set: %s", e.localizedDescription.UTF8String);
     [s setPreferredSampleRate:48000 error:nil];
     if (![s setPreferredIOBufferDuration:0.005 error:&e]) LOG("[RED] audio session I/O buffer duration could not be set: %s", e.localizedDescription.UTF8String);
     g_session_off = ![s setActive:YES error:&e];
@@ -882,6 +897,7 @@ int dm_ios_output_channels(void) { return (int)AVAudioSession.sharedInstance.out
 // All of this runs on the main queue, like the scene callbacks
 static int g_audio_bg, g_audio_intr;
 static void front_ios_audio_apply(void) { dm_audio_suspend(g_audio_bg || g_audio_intr); }
+static void front_ios_audio_mute_changed(void) { if (!g_audio_bg && !g_audio_intr) front_ios_audio_session(); }
 static BOOL front_ios_same_outputs(NSArray<AVAudioSessionPortDescription *> *previous, NSArray<AVAudioSessionPortDescription *> *current) {
     if (previous.count != current.count) return NO;
     for (NSUInteger i = 0; i < current.count; i++) {

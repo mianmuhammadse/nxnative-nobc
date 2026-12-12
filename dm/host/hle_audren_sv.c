@@ -63,6 +63,11 @@ typedef struct {
 
 static uint32_t rd32(const uint8_t *p) { uint32_t v; memcpy(&v, p, 4); return v; }
 static uint64_t rd64(const uint8_t *p) { uint64_t v; memcpy(&v, p, 8); return v; }
+static void *sv_ptr(uint64_t a) {
+    if (!a) return NULL;
+    if (g_is_arm32 && a < 0x100000000ULL) return g_guest32_base + (uint32_t)a;
+    return (void *)(uintptr_t)a;
+}
 static float rdf(const uint8_t *p) { float v; memcpy(&v, p, 4); return v; }
 static void wr32(uint8_t *p, uint32_t v) { memcpy(p, &v, 4); }
 static void wr64(uint8_t *p, uint64_t v) { memcpy(p, &v, 8); }
@@ -71,11 +76,11 @@ static void sv_red(sv_rnd *r, unsigned bit, const char *what, int n) { if (!(r->
 // ---------- voices ----------
 static const uint8_t *wb_of(const sv_voice *v, int k) { return v->p + 0x60 + k * 0x38; }
 static void adpcm_ctx(sv_voice *v, const uint8_t *wb) {   // the wave buffer's context, when it has one: the history at its start (and at its loop)
-    const uint8_t *ctx = (const uint8_t *)(uintptr_t)rd64(wb + 0x20);
+    const uint8_t *ctx = (const uint8_t *)sv_ptr(rd64(wb + 0x20));
     if (ctx && rd64(wb + 0x28) >= 6) { int16_t h[2]; memcpy(h, ctx + 2, 4); v->h1 = h[0]; v->h2 = h[1]; }
 }
 static float adpcm_next(sv_voice *v, const uint8_t *buf, uint64_t size) {   // the sample at dpos, then dpos + 1
-    const int16_t *co = (const int16_t *)(uintptr_t)rd64(v->p + 0x48);
+    const int16_t *co = (const int16_t *)sv_ptr(rd64(v->p + 0x48));
     size_t frame = (size_t)v->dpos / 14, sub = (size_t)v->dpos % 14;
     v->dpos++;
     if (!co || frame * 8 + 1 + sub / 2 >= size) return 0;
@@ -89,7 +94,7 @@ static float adpcm_next(sv_voice *v, const uint8_t *buf, uint64_t size) {   // t
 }
 // The current sample frame (v->cur) at v->pos of the wave buffer at v->idx
 static void sv_decode(sv_rnd *r, sv_voice *v) {
-    const uint8_t *wb = wb_of(v, v->idx), *buf = (const uint8_t *)(uintptr_t)rd64(wb);
+    const uint8_t *wb = wb_of(v, v->idx), *buf = (const uint8_t *)sv_ptr(rd64(wb));
     uint64_t size = rd64(wb + 8);
     int fmt = v->p[0xb], nch = (int)rd32(v->p + 0x18);
     if (fmt == 6) { while (v->dpos <= v->pos) v->cur[0] = adpcm_next(v, buf, size); return; }
@@ -182,8 +187,8 @@ static void sv_effects(sv_rnd *r, int m, uint32_t id) {
         int type = e[0], on = e[2];
         if (type == 2) {   // Aux: the mix's input buffers to the send ring, the return ring to the output buffers, one channel's frame after another
             uint32_t nch = rd32(d + 0x30), cap = rd32(d + 0x38);
-            uint8_t *si = (uint8_t *)(uintptr_t)rd64(d + 0x40), *ri = (uint8_t *)(uintptr_t)rd64(d + 0x50);
-            int32_t *sb = (int32_t *)(uintptr_t)rd64(d + 0x48), *rb = (int32_t *)(uintptr_t)rd64(d + 0x58);
+            uint8_t *si = (uint8_t *)sv_ptr(rd64(d + 0x40)), *ri = (uint8_t *)sv_ptr(rd64(d + 0x50));
+            int32_t *sb = (int32_t *)sv_ptr(rd64(d + 0x48)), *rb = (int32_t *)sv_ptr(rd64(d + 0x58));
             if (nch > MIXBUF || !cap || nch * (uint32_t)S > cap) { sv_red(r, 4, "an Aux effect whose ring does not hold a frame is skipped", (int)cap); continue; }
             for (uint32_t c = 0; c < nch; c++) {
                 int in = d[c], out = d[0x18 + c];
@@ -286,7 +291,10 @@ static Result sv_update(sv_rnd *r, const uint8_t *in, size_t in_len, uint8_t *ou
         return RES_FAIL;
     }
     int nmp = (int)(mp / MP_IN), nvo = (int)(vo / V_IN), nfx = (int)(fx / FX_IN), nsk = (int)(sk / SINK_IN);
-    size_t need = HDR + (size_t)nmp * MP_OUT + (size_t)nvo * V_OUT + (size_t)nfx * FX_OUT + (size_t)nsk * SINK_OUT + PERF_IO + BEH_OUT;
+    uint32_t rev = rd32(in);
+    unsigned rev_num = ((rev & 0xffffff) == 0x564552) ? ((rev >> 24) - '0') : 0;
+    size_t rinfo = rev_num >= 5 ? 0x10 : 0;   // REV5+: RenderInfo (elapsedFrameCount + voiceDrop) follows behaviour
+    size_t need = HDR + (size_t)nmp * MP_OUT + (size_t)nvo * V_OUT + (size_t)nfx * FX_OUT + (size_t)nsk * SINK_OUT + PERF_IO + BEH_OUT + rinfo;
     if (!out || out_len < need) { LOG("[RED] audren:u: the answer needs %#zx bytes, the client's buffer has %#zx", need, out_len); return RES_FAIL; }
     if (out_len != need) { static int once; if (!once++) LOG("[RED] audren:u: the answer is %#zx bytes, the client's buffer %#zx (SDK 1.3.1 aborts unless they are equal)", need, out_len); }
     const uint8_t *q = in + HDR, *mps = q + beh, *crs = mps + mp, *vos = crs + cr, *fxs = vos + vo, *mxs = fxs + fx + spl, *sks = mxs + mx;
@@ -320,14 +328,15 @@ static Result sv_update(sv_rnd *r, const uint8_t *in, size_t in_len, uint8_t *ou
         v->state = st;
     }
     for (int i = nvo; i < r->nvoice; i++) r->voice[i].inuse = 0;
-    // The answer, in the client's order: memory pools (a requested attach is attached, a requested detach detached), voices, effects (3 enabled, 4 disabled), sinks, performance, behaviour
+    // The answer, in the client's order: memory pools (a requested attach is attached, a requested detach detached), voices, effects (3 enabled, 4 disabled), sinks, performance, behaviour[, renderInfo]
     memset(out, 0, need);
-    wr32(out, rd32(in)); wr32(out + 4, BEH_OUT); wr32(out + 8, (uint32_t)nmp * MP_OUT); wr32(out + 0xc, (uint32_t)nvo * V_OUT); wr32(out + 0x14, (uint32_t)nfx * FX_OUT);
-    wr32(out + 0x1c, (uint32_t)nsk * SINK_OUT); wr32(out + 0x20, PERF_IO); wr32(out + 0x3c, (uint32_t)need);
+    wr32(out, rev); wr32(out + 4, BEH_OUT); wr32(out + 8, (uint32_t)nmp * MP_OUT); wr32(out + 0xc, (uint32_t)nvo * V_OUT); wr32(out + 0x14, (uint32_t)nfx * FX_OUT);
+    wr32(out + 0x1c, (uint32_t)nsk * SINK_OUT); wr32(out + 0x20, PERF_IO); wr32(out + 0x28, (uint32_t)rinfo); wr32(out + 0x3c, (uint32_t)need);
     uint8_t *o = out + HDR;
     for (int i = 0; i < nmp; i++, o += MP_OUT) { uint32_t st = rd32(mps + (size_t)i * MP_IN + 0x10); wr32(o, st == 4 ? 5 : st == 2 ? 3 : 0); }
     for (int i = 0; i < nvo; i++, o += V_OUT) { const sv_voice *v = &r->voice[i]; if (v->inuse) { wr64(o, v->played); wr32(o + 8, v->consumed); } }
     for (int i = 0; i < nfx; i++, o += FX_OUT) { const uint8_t *e = r->fx + (size_t)i * FX_IN; o[0] = e[0] ? (e[2] ? 3 : 4) : 0; }
+    if (rinfo) wr64(out + need - rinfo, atomic_load(&r->frames));
     static int logged; if (!logged++) LOG("audren:u: first update: %d memory pools, %d voices, %d channel resources, %d effects, %d mixes, %d sinks, splitters %#x bytes, answer %#zx", nmp, nvo, r->ncr, nfx, r->nmix, nsk, spl, need);
     pthread_mutex_unlock(&r->mu);
     return RES_OK;

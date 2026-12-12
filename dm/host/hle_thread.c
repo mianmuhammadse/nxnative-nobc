@@ -445,6 +445,11 @@ static void *thread_main(void *p) {
 #if defined(__aarch64__)
     __asm__ volatile("msr fpcr, %0\n\tmsr fpsr, %1" :: "r"((uint64_t)t->init_fpcr), "r"((uint64_t)t->init_fpsr) : "memory");
 #endif
+    if (g_is_arm32) {
+        arm32_thread_init((uint32_t)(t->stack_top - (uintptr_t)g_guest32_base));
+        arm32_call((uint32_t)(t->entry - (uintptr_t)g_guest32_base), (uint32_t)t->arg, 0, 0, 0);
+        die("guest32 thread entry returned");
+    }
     dm_thread_enter(t->entry, t->arg, t->stack_top);   // Does not return: the guest must exit through ExitThread
     die("guest thread entry returned");
 }
@@ -1577,11 +1582,21 @@ void hle_bind_system_event(void *ev, int autoclear) {      // Must be called on 
     pthread_mutex_lock(&g_se_lock); uint32_t wh = se_find(ev); pthread_mutex_unlock(&g_se_lock);
     if (wh) return;
     if (!pthread_getspecific(g_keythr)) die("hle_bind_system_event must be called on a guest thread");
-    uint32_t (*create)(void *, int, int) = guest_sym("_ZN2nn2os17CreateSystemEventEPNS0_15SystemEventTypeENS0_14EventClearModeEb");
-    uint32_t (*getw)(const void *) = guest_sym("_ZN2nn2os30GetWritableHandleOfSystemEventEPKNS0_15SystemEventTypeE");
-    uint32_t r = create(ev, autoclear, 1);
-    if (r) die("CreateSystemEvent failed %#x", r);
-    wh = getw(ev);
+    if (g_is_arm32) {
+        void *c_p = guest_sym("_ZN2nn2os17CreateSystemEventEPNS0_15SystemEventTypeENS0_14EventClearModeEb");
+        void *g_p = guest_sym("_ZN2nn2os30GetWritableHandleOfSystemEventEPKNS0_15SystemEventTypeE");
+        if (!c_p || !g_p) die("CreateSystemEvent/GetWritableHandleOfSystemEvent missing (arm32)");
+        uint32_t ev32 = (uint32_t)((uintptr_t)ev - (uintptr_t)g_guest32_base);
+        uint32_t r = arm32_call((uint32_t)((uintptr_t)c_p - (uintptr_t)g_guest32_base), ev32, (uint32_t)autoclear, 1, 0);
+        if (r) die("CreateSystemEvent failed %#x", r);
+        wh = arm32_call((uint32_t)((uintptr_t)g_p - (uintptr_t)g_guest32_base), ev32, 0, 0, 0);
+    } else {
+        uint32_t (*create)(void *, int, int) = guest_sym("_ZN2nn2os17CreateSystemEventEPNS0_15SystemEventTypeENS0_14EventClearModeEb");
+        uint32_t (*getw)(const void *) = guest_sym("_ZN2nn2os30GetWritableHandleOfSystemEventEPKNS0_15SystemEventTypeE");
+        uint32_t r = create(ev, autoclear, 1);
+        if (r) die("CreateSystemEvent failed %#x", r);
+        wh = getw(ev);
+    }
     pthread_mutex_lock(&g_se_lock);
     if (g_nse >= (int)(sizeof g_se / sizeof g_se[0])) die("SystemEvent binding table full");
     g_se[g_nse].ev = ev; g_se[g_nse].wh = wh; g_se[g_nse++].id = g_next_se_id++;
@@ -1592,7 +1607,8 @@ void hle_destroy_system_event(void *ev) {   // Must be called on a guest thread 
     if (!pthread_getspecific(g_keythr)) die("hle_destroy_system_event must be called on a guest thread");
     void (*destroy)(void *) = guest_sym("_ZN2nn2os18DestroySystemEventEPNS0_15SystemEventTypeE");
     if (!destroy) die("nn::os::DestroySystemEvent missing");
-    destroy(ev);
+    if (g_is_arm32) arm32_call((uint32_t)((uintptr_t)destroy - (uintptr_t)g_guest32_base), (uint32_t)((uintptr_t)ev - (uintptr_t)g_guest32_base), 0, 0, 0);
+    else destroy(ev);
 }
 uint32_t hle_dup_readable_handle(uint32_t h) {   // A second read end of the same kernel event, as a service's handle copied to its client: each end closes on its own (refs); 0 if h is no read end
     g_lock();

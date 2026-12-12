@@ -5037,9 +5037,11 @@ NVN_NOPROTO(nvnDlssNetworkInitialize, NVNboolean, dlss_net_t *n, const dlss_buil
 NVN_NOPROTO(nvnDlssNetworkFinalize, void, dlss_net_t *n) {
     if (n && n->serial) { mtl_dlss_forget(n->serial); n->serial = 0; }
 }
-// Star Fox calls this once at start with 768x432, the size of its 3D targets. The replay takes the input size from each evaluation's parameters (SetInputSubrectangleSize) and the output from its texture, so the network keeps nothing of it
+// NVN2 resizes an existing DLSS network's output resolution in place (Star Fox resizes its 1920x1080 network to 768x432 / 960x540 at start). Keep n->b.w / n->b.h current so
+// EvaluateDlss records the active output extent (and dlss_scaler_for sizes MetalFX to it instead of the backing texture, which can be larger than the network output).
 NVN_NOPROTO(nvnDlssNetworkResize, NVNboolean, dlss_net_t *n, int w, int h) {
-    (void)n; static int once; if (!once++) LOG("[nvn] DLSS network resized to %dx%d (each evaluation's own sizes are used)", w, h);
+    if (n && w > 0 && h > 0) { n->b.w = w; n->b.h = h; }
+    static int once; if (!once++) LOG("[nvn] DLSS network resized to %dx%d", w, h);
     return 1;
 }
 NVN_NOPROTO(nvnDlssParametersSetDefaults, void, dlss_params_t *p) { memset(p, 0, sizeof *p); p->pre_exposure = 1; p->mv[0] = p->mv[1] = 1; }
@@ -5484,11 +5486,12 @@ NVN(nvnCommandBufferSetDepthRanges, void, NVNcommandBuffer *c, int first, int n,
     if (first + n > 1) ONCE_LOG("SetDepthRanges first=%d n=%d: the host uses only index 0", first, n);
 }
 
-// GPU value write: ReportValue = write a 32-bit value to the address when this point is reached (the replay layer's event write, applied on completion)
+// GPU value report: on Switch hardware (NVN sdk CommandBufferReportValue) this emits
+// SET_REPORT_SEMAPHORE_D = 0x0000f002 (FOUR_WORDS, REPORT_ONLY, PIPELINE_LOCATION=ALL),
+// identical to ReportCounter(TIMESTAMP) with payload = v: writes a 16-byte NVNcounterData
+// { (uint64_t)v, gpu_timestamp } at a.
 NVN(nvnCommandBufferReportValue, void, NVNcommandBuffer *c, uint32_t v, NVNbufferAddress a) {
-    uint8_t *p = cmd_alloc(CB(c), 24); put_hdr(p, OP_SIGNAL_EVENT, 24);
-    volatile uint32_t *val = (volatile uint32_t *)(uintptr_t)a; uint32_t mm = NVN_EVENT_SIGNAL_MODE_WRITE;
-    memcpy(p + 8, &val, 8); memcpy(p + 16, &mm, 4); memcpy(p + 20, &v, 4);
+    *REC(c, OP_REPORT_VALUE, p_report_value) = (p_report_value){a, v, 0};
 }
 // Clear a buffer to a 32-bit value: one OP_CLEAR_BUF record, filled in order within the submission at replay (fillBuffer when all bytes match, otherwise copied from a pattern buffer)
 NVN(nvnCommandBufferClearBuffer, void, NVNcommandBuffer *c, NVNbufferAddress a, size_t n, uint32_t v) { *REC(c, OP_CLEAR_BUF, p_clear_buf) = (p_clear_buf){a, n, v, 0}; }

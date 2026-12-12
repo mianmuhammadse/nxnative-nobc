@@ -3149,6 +3149,86 @@ static void test_window_surface_zero_init(void) {
     puts("GL window surface zero-init: OK");
 }
 
+static void test_pixel_pack_pbo_and_unsupported_stage(void) {
+    dev_init();
+    assert(h_eglGetProcAddress("glMapBuffer") == (void *)h_glMapBuffer_bs);
+    assert(h_eglGetProcAddress("glMapBufferARB") == (void *)h_glMapBuffer_bs);
+    assert(h_eglGetProcAddress("glMapNamedBuffer") == (void *)h_glMapNamedBuffer_bs);
+    h_glEnable(0x0b20);   // GL_LINE_SMOOTH: accepted no-op
+    assert(h_glGetError() == GL_NO_ERROR);
+
+    // Clear an RGBA16F FBO and read it back asynchronously through GL_PIXEL_PACK_BUFFER + glMapBuffer.
+    GLuint fb = 0, tex = 0, pbo = 0;
+    h_glGenFramebuffers(1, &fb);
+    h_glGenTextures(1, &tex);
+    h_glBindTexture(GL_TEXTURE_2D, tex);
+    h_glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16F, 2, 2, 0, GL_RGBA, GL_HALF_FLOAT, NULL);
+    h_glBindFramebuffer(GL_FRAMEBUFFER, fb);
+    h_glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, tex, 0);
+    h_glClearColor(0.5f, 1.0f, 2.0f, 1.0f);
+    h_glClear(GL_COLOR_BUFFER_BIT);
+
+    h_glGenBuffers(1, &pbo);
+    h_glBindBuffer(GL_PIXEL_PACK_BUFFER, pbo);
+    GLint bound = -1;
+    h_glGetIntegerv(GL_PIXEL_PACK_BUFFER_BINDING, &bound);
+    assert(bound == (GLint)pbo);
+    h_glBufferData(GL_PIXEL_PACK_BUFFER, 2 * 2 * 4 * sizeof(_Float16), NULL, 0x88e1 /* GL_STREAM_READ */);
+    h_glReadPixels(0, 0, 2, 2, GL_RGBA, GL_HALF_FLOAT, NULL);
+    assert(h_glGetError() == GL_NO_ERROR);
+
+    // glMapBuffer(GL_READ_ONLY) must synchronize on the pending PBO write without an explicit glFinish.
+    const _Float16 *mapped = (const _Float16 *)h_glMapBuffer(GL_PIXEL_PACK_BUFFER, GL_READ_ONLY);
+    assert(mapped != NULL);
+    for (int i = 0; i < 4; i++) {
+        assert((float)mapped[4 * i + 0] == 0.5f && (float)mapped[4 * i + 1] == 1.0f &&
+               (float)mapped[4 * i + 2] == 2.0f && (float)mapped[4 * i + 3] == 1.0f);
+    }
+    assert(h_glUnmapBuffer(GL_PIXEL_PACK_BUFFER) == 1);
+
+    // glGetBufferSubData also sees the GPU-written PBO pixels.
+    _Float16 sub[4] = {0};
+    h_glGetBufferSubData(GL_PIXEL_PACK_BUFFER, 0, sizeof sub, sub);
+    assert((float)sub[0] == 0.5f && (float)sub[2] == 2.0f);
+
+    // Error paths: invalid access enum and out-of-bounds PBO readback.
+    assert(h_glMapBuffer(GL_PIXEL_PACK_BUFFER, 0x1234) == NULL && h_glGetError() == GL_INVALID_ENUM);
+    h_glReadPixels(0, 0, 2, 2, GL_RGBA, GL_HALF_FLOAT, (void *)16);
+    assert(h_glGetError() == GL_INVALID_OPERATION);
+
+    // Deleting a bound PIXEL_PACK_BUFFER unbinds it cleanly.
+    h_glDeleteBuffers(1, &pbo);
+    h_glGetIntegerv(GL_PIXEL_PACK_BUFFER_BINDING, &bound);
+    assert(bound == 0);
+    assert(h_glMapBuffer(GL_PIXEL_PACK_BUFFER, GL_READ_ONLY) == NULL && h_glGetError() == GL_INVALID_OPERATION);
+
+    h_glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    h_glDeleteFramebuffers(1, &fb);
+    h_glBindTexture(GL_TEXTURE_2D, 0);
+    h_glDeleteTextures(1, &tex);
+    h_glClearColor(0, 0, 0, 0);
+
+    // Unsupported shader stage (GL_GEOMETRY_SHADER) attaches to its own slot, leaves the program unlinked, and detaches cleanly.
+    GLuint pr = h_glCreateProgram(), vs = h_glCreateShader(GL_VERTEX_SHADER), gs = h_glCreateShader(GL_GEOMETRY_SHADER), fs = h_glCreateShader(GL_FRAGMENT_SHADER);
+    const GLchar *gsrc = "#version 150 core\nlayout(points) in;\nvoid main(){}\n";
+    h_glShaderSource(gs, 1, &gsrc, NULL);
+    h_glCompileShader(gs);
+    h_glAttachShader(pr, vs);
+    h_glAttachShader(pr, gs);
+    h_glAttachShader(pr, fs);
+    GLint attached = 0;
+    h_glGetProgramiv(pr, GL_ATTACHED_SHADERS, &attached);
+    assert(attached == 3);
+    h_glLinkProgram(pr);
+    assert(!prog_of(pr)->linked);
+    h_glDetachShader(pr, gs);
+    h_glGetProgramiv(pr, GL_ATTACHED_SHADERS, &attached);
+    assert(attached == 2);
+    h_glDeleteProgram(pr); h_glDeleteShader(vs); h_glDeleteShader(gs); h_glDeleteShader(fs);
+    assert(h_glGetError() == GL_NO_ERROR);
+    puts("GL pixel pack buffer, glMapBuffer, half-float ReadPixels and geometry-shader stage handling: OK");
+}
+
 int main(int argc, char **argv) {
     if (argc == 2 && !strcmp(argv[1], "--srgb")) return test_framebuffer_srgb();
     if (argc == 2 && !strcmp(argv[1], "--capture")) return test_capture_shaders();
@@ -3303,7 +3383,7 @@ int main(int argc, char **argv) {
     test_fate_calls();
     test_fixed_function(!cpu);
     if (!cpu) {
-        test_image_copies(); test_multiple_draw_buffers(); test_texture_buffer_storage(); test_timestamps(); test_swizzle_and_layout_binding(); test_delete_framebuffer_flushes_deferred_clear(); test_framebuffer_attachment_ownership(); test_framebuffer_completeness(); test_window_surface_zero_init();
+        test_image_copies(); test_multiple_draw_buffers(); test_texture_buffer_storage(); test_timestamps(); test_swizzle_and_layout_binding(); test_delete_framebuffer_flushes_deferred_clear(); test_framebuffer_attachment_ownership(); test_framebuffer_completeness(); test_window_surface_zero_init(); test_pixel_pack_pbo_and_unsupported_stage();
         int gl_ticks0 = atomic_load(&g_gl_frame_ticks);
         assert(h_eglSwapBuffers(NULL, NULL) == EGL_TRUE && h_eglSwapBuffers(NULL, NULL) == EGL_TRUE);
         assert(atomic_load(&g_gl_frame_ticks) == gl_ticks0 + 2);
