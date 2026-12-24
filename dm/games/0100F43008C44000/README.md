@@ -1,6 +1,6 @@
 # Pokémon Legends: Z-A (`0100F43008C44000`)
 
-Update 2.0.2 (v393216) over the base game, SDK 19.3.11 (NVN 55). Game Freak's Trinity engine with Havok 2022.2 on NVN. Modules `main` and `sdk`. Started from the provisional profile the NSP script wrote from its survey (`dm/games/profile_guess.py`). Playable on the iPhone with a memory footprint of about 2 GB in the original 30 fps mode. On the Mac, brought up through language select, character creation, the opening and the first minutes of play in Lumiose City. The profile selects the game's [60 fps mode](#frame-rate).
+Update 2.0.2 (v393216) over the base game, SDK 19.3.11 (NVN 55). Game Freak's Trinity engine with Havok 2022.2 on NVN. Modules `main` and `sdk`. Started from the provisional profile the NSP script wrote from its survey (`dm/games/profile_guess.py`). Playable on the iPhone with a memory footprint of about 2 GB in the original 30 fps mode. On the Mac, brought up through language select, character creation, the opening and the first minutes of play in Lumiose City. The launcher offers 30 and 60 fps and starts at [30](#frame-rate), the game's own mode.
 
 ## What it needs
 
@@ -12,7 +12,7 @@ Update 2.0.2 (v393216) over the base game, SDK 19.3.11 (NVN 55). Game Freak's Tr
 | Horizon physical-pool limit (`mem_map_limit_on()`, default in host) | `hle_svc.c` (formerly `mem_map_limit on` in `game.tsv`) | the SDK keeps the pages of `nninitStartup`'s probe mapped until a map fails; the pool is enforced as on Horizon, so it gives them back |
 | `pad_layout simple` | `game.tsv` | the 2D gamepad layout |
 | `depth_mode zero` | `game.tsv` | the game sets near = 0 with `nvnDeviceSetDepthMode`; see [Pipeline bases made before the game runs](#pipeline-bases-made-before-the-game-runs) |
-| Native 60 fps mode | [`patches.py`](patches.py) | select presentation and simulation timing together; see [Frame rate](#frame-rate) |
+| Native 60 fps mode, chosen at run time (`fps_60`); `fps_target 30` | [`patches.py`](patches.py), `game.tsv` | select presentation and simulation timing together; 60 slows the game down on a phone that misses it; see [Frame rate](#frame-rate) |
 
 Render conditions, which the host evaluates for every game: evaluating them changed nothing in this game.
 
@@ -26,11 +26,14 @@ The Mac development build on 2026-12-07 compiled all 28,603 shaders and reached 
 
 ## Frame rate
 
-The frame clock reads a signed mode byte at `[[this+0x40]+0x20]`. Mode 1 requests two vsyncs between presents and gives the simulation two 60 Hz ticks per update. Mode 0 requests one and gives it one. The rewriter selects mode 0 at the read and preserves the clock's own time and channel handling. NVN already honors the interval the game requests. A present-only override leaves the simulation in the two-tick mode. [ZA Recomp's frame-clock analysis](https://github.com/Hexveil404/PokeZ-ARecomp/blob/pokemon-za/tools/za_patches.py)
+The frame clock reads a signed mode byte at `[[this+0x40]+0x20]`. Mode 1 requests two vsyncs between presents and gives the simulation two 60 Hz ticks per update. Mode 0 requests one and gives it one. At `DM_FPS_TARGET=60` the rewriter's trampoline at the read selects mode 0; at 30 (the profile's default) or 0 it runs the game's own load, mode 1. It preserves the clock's own time and channel handling. NVN already honors the interval the game requests. A present-only override leaves the simulation in the two-tick mode. [ZA Recomp's frame-clock analysis](https://github.com/Hexveil404/PokeZ-ARecomp/blob/pokemon-za/tools/za_patches.py)
 
 The rewriter locates the frame clock structurally from its four 60 Hz nanosecond thresholds, the adjacent mode/variable-step byte loads, the renderer present-interval setter call (`mov w1, w<mode>; bl setter`), and the 5/60 s overflow clamp, deriving the destination register for `mov w<mode>, wzr` from the `ldrsb` instruction. One function matches on each of 1.0.0 (`main+0x19e3730`, cut `+0x78`) and 2.0.2 (`main+0x1b29660`, cut `+0x78`), with byte-identical rewritten output to the earlier fingerprinted rule. A missing or ambiguous match leaves the stock mode in place. Pokémon Scarlet 1.0.0 and 4.0.0 fail closed (Scarlet passes `mode + 1` inline to `nvnWindowSetPresentInterval` instead of calling the Z-A setter), so the rule is scoped to Z-A.
 
 Instruction replay on both Z-A builds checked the interval passed to the renderer and the step delivered to two clock channels. At the target cadence, both modes advance 60 simulation ticks per second. The patch preserves the separate elapsed-time path when the game enables it. In fixed-step scenes, the 60 fps mode can slow down when the hardware misses that rate. The earlier iPhone playtest used the original 30 fps mode.
+
+- **Resolved: no way to play at 30 fps at the right speed.** From 2026-12-03 the cut was applied when the app was packed, so every build ran mode 0 and the launcher had no Frame rate row. Holding its presents at 30 fps then gave the simulation 30 of its 60 ticks a second, half speed, as an iPhone 13 player reported. On an iPhone 15 (A16, build `53eac411f8e4`, 2026-12-20, thermal state 2 throughout play) mode 0 ran at 41 to 60 fps in most 300-frame windows after frame 9,000, with GPU p50 13 to 17 ms and p95 up to 25 ms: over the 16.7 ms of 60 fps, within the 33.3 ms of 30.
+- **Current:** the cut is `fps_60`. Checked on 2.0.2 on a Mac (M1 Pro, 2026-12-24, headless, 75 s from a fresh save, no shader libraries, so the timing only and no picture): at 30 the game sets present interval 2 and frames take 33.33 ms (p95 33.36); at 60 it keeps interval 1 and they take 16.67 ms. **Open:** 30 fps in play on an iPhone 15 and an iPhone 13.
 
 On an Apple M6 Mac mini (macOS 27.2.1, Xcode 27.2, 1920×1080), 2.0.2 went from 30.0 to 60.0 fps on the appearance screen over 20 seconds per run. Median frame time fell from 33.33 to 16.67 ms, and p95 fell from 33.41 to 16.83 ms. The 60 fps run passed the 3D character preview and naming screen and reached the opening cinematic with audio. The Mac shader build completed all 28,603 shaders.
 

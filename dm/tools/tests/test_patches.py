@@ -3248,6 +3248,7 @@ class Registry(unittest.TestCase):
         m = MODS[REPO / 'dm/games/0100F43008C44000/patches.py']
         rule, = m.MATCH_CUTS['main']
         self.assertTrue(callable(rule.get('locate')))
+        self.assertIs(rule.get('fps_60'), True)   # DM_FPS_TARGET=30 must run the stock two-tick mode, not half speed
 
         def make_img(*, fn_at=0x400, pad=0, mode_reg=20, base_reg=9, step_reg=22,
                      thresh_reg=9, mode_off=0x20, setter_off=0x140,
@@ -3300,8 +3301,10 @@ class Registry(unittest.TestCase):
 
         # Positive 1: canonical Z-A registers and offsets
         img, cut_at = make_img()
-        cuts = resolve(img, 0x2000, [rule], lambda _: None)
+        fps_offs = set()
+        cuts = resolve(img, 0x2000, [rule], lambda _: None, fps_60=fps_offs)
         self.assertEqual([(c[0], c[1], c[2]) for c in cuts], [(cut_at, '3481c039', 'f4031f2a')])
+        self.assertEqual(fps_offs, {cut_at})
 
         # Positive 2: shifted offsets, reallocated registers (w23, x10, w24, +0x28/+0x29, setter +0x160)
         img2, cut_at2 = make_img(

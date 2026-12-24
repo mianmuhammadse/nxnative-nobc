@@ -52,6 +52,16 @@ class FrameRateOption(unittest.TestCase):
                     self.assertEqual(rows['DM_FPS_TARGET']['options'], [['30', '30 fps'], ['60', '60 fps']], (gid, platform))
                     self.assertEqual(rows['DM_FRAMEGEN']['needs'], 'DM_FPS_TARGET=30', (gid, platform))
 
+    def test_legends_za_starts_at_30_and_offers_60_fps(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(settings.nacp, 'languages', return_value=['en-US']):
+            (Path(tmp) / 'main.fixups.tsv').write_text('# FPS_CUT_MODE\t0xc000\n')
+            for platform in ('ios', 'mac'):
+                with patch.dict(settings.os.environ, {'SETTINGS_PLATFORM': platform, 'GFXAPI': 'nvn'}):
+                    rows = {s['env']: s for s in settings.build('0100F43008C44000', tmp, 'unused')['settings']}
+                self.assertEqual(rows['DM_FPS_TARGET']['default'], '30', platform)
+                self.assertEqual(rows['DM_FPS_TARGET']['options'], [['30', '30 fps'], ['60', '60 fps']], platform)
+                self.assertEqual(rows['DM_FRAMEGEN']['needs'], 'DM_FPS_TARGET=30', platform)
+
 class UpscalerSetting(unittest.TestCase):
     def test_only_for_games_naming_their_upscaler(self):
         with tempfile.TemporaryDirectory() as tmp,patch.object(settings.nacp,'languages',return_value=['en-US']):

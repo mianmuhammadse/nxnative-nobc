@@ -1,5 +1,7 @@
 # The frame clock uses the mode byte for both the present interval and the simulation step.
 # Mode 0 is one 60 Hz tick per frame; mode 1 is two. Keep the engine's own timing paths.
+# The cut is chosen at run time (fps_60): DM_FPS_TARGET=60 reads mode 0, and 30 or 0 runs the game's own load (mode 1), so a phone
+# that cannot hold 60 plays at the right speed at 30. Capping the presents of mode 0 at 30 instead halves the game's speed.
 import bisect
 import struct
 
@@ -152,6 +154,7 @@ def _locate_za_60fps(module):
 MATCH_CUTS = {'main': [
     {
         'name': 'Legends Z-A native 60 fps mode',
+        'fps_60': True,
         'locate': _locate_za_60fps,
     },
 ]}

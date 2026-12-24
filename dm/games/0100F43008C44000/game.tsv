@@ -14,6 +14,9 @@ app_category	public.app-category.games
 pad_layout	simple
 # the game sets the near=0 depth mode (nvnDeviceSetDepthMode): the pipeline bases made before it runs take the main0_z vertex entries
 depth_mode	zero
+# the frame rate the launcher starts at: 30 = the game's own mode (two vsyncs and two simulation ticks a frame), 60 = its 60 fps mode (patches.py). In 60 the simulation takes one
+# tick a frame, so the game slows down whenever a frame takes longer than 16.7 ms: an iPhone 15 held 41 to 58 fps in the city
+fps_target	30
 
 # ---- Versions ----
 build	v393216	2.0.2	main=b1f12fd919eae86ab8a978317677e64b	sdk=df7a3960c74c3a4803f826c587153252
