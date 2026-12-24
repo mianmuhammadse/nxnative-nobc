@@ -98,8 +98,8 @@ int main(void) {
             {VK_FORMAT_BC4_UNORM_BLOCK, 0x49, 8, MTLPixelFormatR8Unorm, 0, 1, "BC4"},
             {VK_FORMAT_BC4_SNORM_BLOCK, 0x4a, 8, MTLPixelFormatR8Snorm, 0, 1, "BC4 snorm"},
             {VK_FORMAT_BC5_UNORM_BLOCK, 0x4b, 16, MTLPixelFormatRG8Unorm, 0, 2, "BC5"},
-            {VK_FORMAT_BC7_UNORM_BLOCK, 0x4d, 16, MTLPixelFormatRGBA8Unorm, 0, 4, "BC7"},
-            {VK_FORMAT_BC7_SRGB_BLOCK, 0x4e, 16, MTLPixelFormatRGBA8Unorm_sRGB, 0, 4, "BC7 sRGB"},
+            {VK_FORMAT_BC7_UNORM_BLOCK, 0x4d, 16, MTLPixelFormatASTC_4x4_LDR, 1, 0, "BC7"},
+            {VK_FORMAT_BC7_SRGB_BLOCK, 0x4e, 16, MTLPixelFormatASTC_4x4_sRGB, 1, 0, "BC7 sRGB"},
             {VK_FORMAT_BC6H_UFLOAT_BLOCK, 0x50, 16, MTLPixelFormatRGBA16Float, 0, 8, "BC6H"},
         };
         for (size_t i = 0; i < sizeof cases / sizeof *cases; i++) check_format(&cases[i], 8, 8);
@@ -140,7 +140,7 @@ int main(void) {
             CHECK(vs && vs->tex && vs->tex.pixelFormat == MTLPixelFormatASTC_4x4_sRGB, "the sRGB view of a BC3 image is the ASTC 4x4 sRGB texture");
             VkImage im7 = new_img(VK_FORMAT_BC7_UNORM_BLOCK, 8, 8, 1, 1, 0);
             vi.image = im7; vi.format = VK_FORMAT_BC7_UNORM_BLOCK; VkImageView v7 = NULL; h_vkCreateImageView(dev, &vi, NULL, &v7);
-            CHECK(v7 && v7->tex && v7->tex.pixelFormat == MTLPixelFormatRGBA8Unorm, "a BC7 view is the RGBA8 texture");
+            CHECK(v7 && v7->tex && v7->tex.pixelFormat == MTLPixelFormatASTC_4x4_LDR, "a BC7 view is the ASTC texture");
         }
 
         // ---- A format that is not BC is untouched ----

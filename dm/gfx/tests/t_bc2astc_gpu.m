@@ -1,4 +1,4 @@
-// GPU BC1/BC2/BC3 → ASTC 4x4 transcoder (kernel `bca`, text from bc2astc_msl.h) against the C reference (nvn_bc2astc.c): the output must be byte-identical.
+// GPU BC1/BC2/BC3/BC7 → ASTC 4x4 transcoder (kernel `bca`, text from bc2astc_msl.h) against the C reference (nvn_bc2astc.c): the output must be byte-identical.
 // Millions of blocks per format, mixed so that every layout and both swap directions are reached, through a pitched and offset source / destination; the bytes between the rows must stay untouched.
 // Usage: t_bc2astc_gpu
 #import <Metal/Metal.h>
@@ -16,6 +16,10 @@ static uint64_t now_ns(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC,
 // A BC block of this kind (1/2/3), drawn from families that reach every layout: raw random, solid colour, uniform alpha, equal endpoints, extreme endpoints, c0 > c1 / c0 <= c1 forced
 static void gen(int kind, uint8_t *b) {
     for (int i = 0; i < 16; i++) b[i] = (uint8_t)rnd();
+    if (kind == 7) {   // every mode, reserved included; a third with few distinct bytes, which gives smooth and solid blocks
+        uint32_t m = rnd() % 33; if (rnd() % 3 == 0) { uint8_t v = (rnd() & 1) ? 0 : (uint8_t)rnd(); for (int i = 1; i < 16; i++) if (rnd() & 3) b[i] = v; }
+        if (m == 32) { b[0] = 0; return; } m &= 7; b[0] = (uint8_t)((b[0] & ~((2u << m) - 1u)) | 1u << m); return;
+    }
     uint8_t *c = kind == 1 ? b : b + 8; uint32_t mode = rnd() % 12;
     uint32_t c0 = c[0] | c[1] << 8, c1 = c[2] | c[3] << 8;
     if (mode == 1) { c[4] = c[5] = c[6] = c[7] = (uint8_t)(0x55 * (rnd() & 3)); }                       // every colour index the same
@@ -45,14 +49,14 @@ int main(void) {
         if (!ps) { printf("pipeline failed: %s\n", err.localizedDescription.UTF8String); return 1; }
         id<MTLCommandQueue> q = [dev newCommandQueue];
         int fails = 0, checks = 0;
-        for (int kind = 1; kind <= 3; kind++) {
+        for (int kind = 1; kind <= 7; kind += kind == 3 ? 4 : 1) {
             const uint32_t nbx = 1000, nby = 600, n = nbx * nby, bb = kind == 1 ? 8 : 16;
             const uint32_t off_in = 48, pitch_in = nbx * bb + 16, off_out = 64, pitch_out = nbx * 16 + 32;   // pitched and offset on both sides
             size_t in_size = off_in + (size_t)pitch_in * nby + 32, out_size = off_out + (size_t)pitch_out * nby + 32;
             uint8_t *in = calloc(1, in_size), *out_ref = malloc(out_size);
             memset(out_ref, 0xCD, out_size);
             memset(in, 0xEE, in_size);
-            long layouts[5] = {0}, swapped = 0, swap_by[5] = {0};
+            long layouts[6] = {0}, swapped = 0, swap_by[6] = {0};
             for (uint32_t y = 0; y < nby; y++) for (uint32_t x = 0; x < nbx; x++) {
                 uint8_t blk[16]; gen(kind, blk);
                 memcpy(in + off_in + (size_t)y * pitch_in + (size_t)x * bb, blk, bb);
@@ -72,9 +76,9 @@ int main(void) {
             for (size_t i = 0; i < out_size; i++) if (got[i] != out_ref[i]) { if (first == (size_t)-1) first = i; bad++; }
             checks++; if (bad) { fails++; printf("  ✗ BC%d: %zu of %zu bytes differ (first at %zu)\n", kind, bad, out_size, first); }
             // coverage: every layout the format can produce, and swaps in each layout that has endpoints to swap
-            int want[5] = {1, 1, kind != 1, kind == 1, kind != 1};
-            for (int l = 0; l < 5; l++) { if (!want[l]) continue; checks++; if (!layouts[l]) { fails++; printf("  ✗ BC%d: layout %d never reached\n", kind, l); } }
-            for (int l = 1; l < 5; l++) { if (!want[l]) continue; checks++; if (!swap_by[l] || swap_by[l] == layouts[l]) { fails++; printf("  ✗ BC%d: layout %d swapped %ld of %ld blocks (need both)\n", kind, l, swap_by[l], layouts[l]); } }
+            int want[6] = {1, 1, kind != 1, kind == 1 || kind == 7, kind != 1, kind == 7};
+            for (int l = 0; l < 6; l++) { if (!want[l]) continue; checks++; if (!layouts[l]) { fails++; printf("  ✗ BC%d: layout %d never reached\n", kind, l); } }
+            for (int l = 1; l < 6; l++) { if (!want[l]) continue; checks++; if (!swap_by[l] || swap_by[l] == layouts[l]) { fails++; printf("  ✗ BC%d: layout %d swapped %ld of %ld blocks (need both)\n", kind, l, swap_by[l], layouts[l]); } }
             printf("BC%d: %u blocks, L0 %ld L1a %ld L1b %ld L2 %ld L3 %ld, %ld swapped, %s, %.1f ms (%.0f Mblocks/s)\n", kind, n, layouts[0], layouts[1], layouts[2], layouts[3], layouts[4], swapped, bad ? "DIFFERENT" : "byte-identical", ms, n / ms / 1e3);
             free(in); free(out_ref);
         }

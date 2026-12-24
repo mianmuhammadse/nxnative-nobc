@@ -1,4 +1,4 @@
-// BC1 / BC2 / BC3 → ASTC 4x4 transcoder (bc2astc_core.h, nvn_bc2astc.c): per-category error against bcdec, with ARM's astcenc as the ASTC decoder (seconds).
+// BC1 / BC2 / BC3 / BC7 → ASTC 4x4 transcoder (bc2astc_core.h, nvn_bc2astc.c): per-category error against bcdec, with ARM's astcenc as the ASTC decoder (seconds).
 // Needs the astcenc binary: ASTCENC=/path/to/astcenc (default: "astcenc" from PATH). The test fails if it cannot run it.
 // Usage: t_bc2astc [-v]
 
@@ -54,7 +54,7 @@ static int astc_decode(const uint8_t *blocks, int nbx, int nby, int srgb, uint8_
 }
 
 // ---------- block generators ----------
-enum { K1 = 1, K2 = 2, K3 = 3 };
+enum { K1 = 1, K2 = 2, K3 = 3, K7 = 7 };
 // Expectations per category (set from the measured numbers, see the README): layout (-1 = any), swap (-1 = any, 0 = never, 1 = every block), RGB max error and PSNR floor, alpha max error and PSNR floor
 typedef struct { const char *name; int kind; void (*gen)(uint8_t b[16]); int (*ok)(const uint8_t b[16]); int layout, swap, max_rgb; double psnr_rgb; int max_a; double psnr_a; } cat_t;
 
@@ -127,6 +127,28 @@ static void g_bc3_gentle_noise(uint8_t *b) { uint32_t a1 = rndn(200), a0 = a1 + 
 static void g_solid1(uint8_t *b) { uint32_t a = rnd565(), c = rnd565(); if (a == c) c ^= 1; if (a < c) { uint32_t t = a; a = c; c = t; } colblk(b, a, c, 0x55555555u * rndn(4)); }
 static void g_solid2(uint8_t *b) { alpha_k = rndn(16); alpha2(b, af_const); colorpart(b, 0); put32(b + 12, 0x55555555u * rndn(4)); }
 static void g_solid3(uint8_t *b) { uint32_t a = rndn(256); bc3a(b, a, a, 0); colorpart(b, 0); put32(b + 12, 0x55555555u * rndn(4)); }
+// BC7: fields written in bit order. Random blocks of a mode are the worst case (unrelated endpoints); the "near" ones have endpoints close together, as encoders write for real pictures
+static uint32_t b7pos; static void b7put(uint8_t *b, uint32_t n, uint32_t v) { for (uint32_t i = 0; i < n; i++, b7pos++) if (b7pos < 128 && ((v >> i) & 1)) b[b7pos >> 3] |= (uint8_t)(1 << (b7pos & 7)); }
+static void g7_rand(uint8_t *b) { for (int i = 0; i < 16; i++) b[i] = (uint8_t)rnd32(); int m = (int)rndn(8); b[0] = (uint8_t)((b[0] & ~((2 << m) - 1)) | 1 << m); }
+static uint32_t near_(uint32_t v, uint32_t span, uint32_t max) { int x = (int)v + (int)rndn(2 * span + 1) - (int)span; return x < 0 ? 0 : (x > (int)max ? max : (uint32_t)x); }
+static void g7_m6(uint8_t *b, uint32_t span, uint32_t aspan, uint32_t a) {   // mode 6: one line in RGBA
+    memset(b, 0, 16); b7pos = 0; b7put(b, 7, 0x40); for (int c = 0; c < 4; c++) { uint32_t v = c < 3 ? rndn(128) : a; b7put(b, 7, v); b7put(b, 7, near_(v, c < 3 ? span : aspan, 127)); }
+    b7put(b, 2, a == 127 && !aspan ? 3 : rndn(4)); b7put(b, 3, rndn(8)); for (int i = 1; i < 16; i++) b7put(b, 4, rndn(16)); }
+static void g7_m6_op(uint8_t *b) { g7_m6(b, 127, 0, 127); }
+static void g7_m6_opnear(uint8_t *b) { g7_m6(b, 16, 0, 127); }
+static void g7_m6_al(uint8_t *b) { g7_m6(b, 127, 127, rndn(128)); }
+static void g7_m6_alnear(uint8_t *b) { g7_m6(b, 16, 16, rndn(128)); }
+static void g7_m1_near(uint8_t *b) {   // mode 1: two lines, all four endpoints near one colour
+    memset(b, 0, 16); b7pos = 0; b7put(b, 2, 2); b7put(b, 6, rndn(64)); for (int c = 0; c < 3; c++) { uint32_t v = rndn(64); for (int k = 0; k < 4; k++) b7put(b, 6, near_(v, 5, 63)); }
+    while (b7pos < 128) b7put(b, 1, rndn(2)); }
+static void g7_m5(uint8_t *b, uint32_t rot) {   // mode 5: a colour line and one channel of its own
+    memset(b, 0, 16); b7pos = 0; b7put(b, 6, 0x20); b7put(b, 2, rot); for (int c = 0; c < 3; c++) { uint32_t v = rndn(128); b7put(b, 7, v); b7put(b, 7, near_(v, 40, 127)); }
+    b7put(b, 8, rndn(256)); b7put(b, 8, rndn(256)); while (b7pos < 128) b7put(b, 1, rndn(2)); }
+static void g7_m5_r0(uint8_t *b) { g7_m5(b, 0); }
+static void g7_m5_rot(uint8_t *b) { g7_m5(b, 1 + rndn(3)); }
+static void g7_solid(uint8_t *b) { memset(b, 0, 16); b7pos = 0; b7put(b, 7, 0x40); for (int c = 0; c < 4; c++) { uint32_t v = rndn(128); b7put(b, 7, v); b7put(b, 7, v); } b7put(b, 2, rndn(2) * 3); while (b7pos < 128) b7put(b, 1, rndn(2)); }
+static void g7_res(uint8_t *b) { for (int i = 1; i < 16; i++) b[i] = (uint8_t)rnd32(); b[0] = 0; }   // reserved mode: transparent black
+
 static const cat_t cats[] = {
     // name                        kind gen             ok             layout swap rgb psnr   a   psnrA
     {"solid blocks, bc1",          K1, g_solid1,       0,             0, 0, 0, 99.0, 0, 99.0},
@@ -160,14 +182,25 @@ static const cat_t cats[] = {
     {"bc3 gentle noise (<=32)",   K3, g_bc3_gentle_noise, 0,         4, -1, 8, 43.0, 12, 38.0},
     {"bc3 ramp, no swap",         K3, g_bc3_noswap,   0,             4, 0, 8, 43.0, 40, 22.0},
     {"bc3 ramp, swap forced",     K3, g_bc3_swap,     0,             4, 1, 8, 43.0, 40, 22.0},
+    {"bc7 solid",                 K7, g7_solid,       0,             0, 0, 0, 99.0, 0, 99.0},
+    {"bc7 reserved mode",         K7, g7_res,         0,             0, 0, 0, 99.0, 0, 99.0},
+    {"bc7 m6 opaque, wide",       K7, g7_m6_op,       0,            -1, -1, 10, 38.0, 0, 99.0},
+    {"bc7 m6 opaque, near",       K7, g7_m6_opnear,   0,            -1, -1, 5, 50.0, 0, 99.0},
+    {"bc7 m6 alpha, wide",        K7, g7_m6_al,       0,            -1, -1, 20, 34.0, 20, 34.0},
+    {"bc7 m6 alpha, near",        K7, g7_m6_alnear,   0,            -1, -1, 6, 46.0, 6, 46.0},
+    {"bc7 m1 near",               K7, g7_m1_near,     0,            -1, -1, 32, 38.0, 0, 99.0},
+    {"bc7 m5 own alpha",          K7, g7_m5_r0,       0,            -1, -1, 6, 43.0, 6, 43.0},
+    {"bc7 m5 own channel",        K7, g7_m5_rot,      0,            -1, -1, 6, 43.0, 6, 43.0},
+    // unrelated endpoints in three subsets do not fit one line: the floor of the converter, not of a picture
+    {"bc7 random, any mode",      K7, g7_rand,        0,            -1, -1, 255, 24.0, 255, 30.0},
 };
 
 // ---------- reference decode (bcdec) ----------
 static void ref_decode(int kind, const uint8_t *b, uint8_t px[16][4]) {
-    if (kind == K1) bcdec_bc1(b, px, 16); else if (kind == K2) bcdec_bc2(b, px, 16); else bcdec_bc3(b, px, 16);
+    if (kind == K1) bcdec_bc1(b, px, 16); else if (kind == K2) bcdec_bc2(b, px, 16); else if (kind == K3) bcdec_bc3(b, px, 16); else { memset(px, 0, 64); bcdec_bc7(b, px, 16); }
 }
 
-typedef struct { int n, layout[5], swapped; int maxrgb, maxa; double se_rgb, se_a; int nrgb, na; } stat_t;
+typedef struct { int n, layout[6], swapped; int maxrgb, maxa; double se_rgb, se_a; int nrgb, na; } stat_t;
 
 // Run one category through the transcoder + astcenc; fills st. bc16 holds the BC blocks (16 bytes each, BC1 uses 8).
 static int run_cat(const cat_t *c, int n, int srgb, stat_t *st, uint8_t *bcs, uint8_t *astc) {
@@ -176,7 +209,7 @@ static int run_cat(const cat_t *c, int n, int srgb, stat_t *st, uint8_t *bcs, ui
         uint8_t *b = bcs + (size_t)i * 16; int tries = 0;
         do { memset(b, 0, 16); c->gen(b); } while (c->ok && !c->ok(b + (c->kind == K1 ? 0 : 8)) && ++tries < 1000);
         uint32_t w[4], o[4]; memcpy(w, b, 16);
-        uint32_t r = bca_transcode(w, (u32)c->kind, o);
+        uint32_t r = c->kind == K7 ? bca7_transcode(w, o) : bca_transcode(w, (u32)c->kind, o);
         st->layout[r & 0xff]++; if (r & BCA_SWAPPED) st->swapped++;
         memcpy(astc + (size_t)i * 16, o, 16);
     }
@@ -238,6 +271,17 @@ static void check_col_vs_bcdec(void) {   // the transcoder's colour decode is bc
     CHECK(bad == 0, "bca_col differs from bcdec in %d values", bad);
 }
 
+static void check_bc7_vs_bcdec(void) {   // the BC7 decode (tables included) is bcdec's, bit for bit, in every mode
+    int bad = 0;
+    for (int m = 0; m < 9; m++) for (int n = 0; n < 40000; n++) {
+        uint8_t b[16], px[16][4]; for (int k = 0; k < 16; k++) b[k] = (uint8_t)rnd32();
+        b[0] = (uint8_t)(m < 8 ? (b[0] & ~((2 << m) - 1)) | 1 << m : 0);
+        uint32_t w[4]; memcpy(w, b, 16); int32_t d[64]; uint32_t e[24], wc[16], wa[16]; bca7_decode(w, d, e, wc, wa); ref_decode(K7, b, px);
+        for (int i = 0; i < 64; i++) bad += d[i] != px[i / 4][i & 3];
+    }
+    CHECK(bad == 0, "bca7_decode differs from bcdec in %d values", bad);
+}
+
 int main(int argc, char **argv) {
     verbose = argc > 1 && !strcmp(argv[1], "-v");
     astcenc = getenv("ASTCENC") ? getenv("ASTCENC") : "astcenc";
@@ -245,7 +289,7 @@ int main(int argc, char **argv) {
     snprintf(tmpdir, sizeof tmpdir, "%s/t_bc2astc.XXXXXX", td); if (!mkdtemp(tmpdir)) { printf("mkdtemp failed\n"); return 1; }
 
     printf("[table / decode]\n");
-    check_trit_table(); check_col_vs_bcdec();
+    check_trit_table(); check_col_vs_bcdec(); check_bc7_vs_bcdec();
 
     // public interface: format map, level helper against the block helper, zero block
     {
@@ -254,6 +298,7 @@ int main(int argc, char **argv) {
             int r = nvn_bc_astc_fmt(f, &pf, &k), want_k = (f == 0x41 || f == 0x42 || f == 0x45 || f == 0x46) ? 1 : ((f == 0x43 || f == 0x47) ? 2 : 3);
             if (f < 0x41 || f > 0x48) ok &= !r; else ok &= r && k == want_k && pf == (f >= 0x45 ? 186u : 204u);
         }
+        ok &= nvn_bc_astc_fmt(0x4d, &pf, &k) && k == 7 && pf == 204 && nvn_bc_astc_fmt(0x4e, &pf, &k) && k == 7 && pf == 186 && !nvn_bc_astc_fmt(0x4c, &pf, &k) && !nvn_bc_astc_fmt(0x4f, &pf, &k) && !nvn_bc_astc_fmt(0x50, &pf, &k);
         CHECK(ok, "nvn_bc_astc_fmt maps formats wrongly");
         uint8_t src[4 * 3 * 16], dst[4 * 3 * 16], ref[16]; for (size_t i = 0; i < sizeof src; i++) src[i] = (uint8_t)rnd32();
         CHECK(nvn_bc2astc(0x44, src, 3 * 16, 10, 7, dst, 3 * 16) == 0, "nvn_bc2astc failed");
@@ -265,7 +310,7 @@ int main(int argc, char **argv) {
         CHECK(zero, "the zero block does not decode to (0,0,0,0)");
     }
 
-    printf("\n%-30s %6s  %-28s %5s | %5s %5s %7s | %5s %5s %7s\n", "category (linear)", "blocks", "layouts L0 L1a L1b L2 L3", "swap", "maxRGB", "", "PSNR", "maxA", "", "PSNR");
+    printf("\n%-30s %6s  %-33s %5s | %5s %5s %7s | %5s %5s %7s\n", "category (linear)", "blocks", "layouts L0 L1a L1b L2 L3 two", "swap", "maxRGB", "", "PSNR", "maxA", "", "PSNR");
     const int N = 4096; uint8_t *bcs = malloc((size_t)N * 16), *astc = malloc((size_t)N * 16);
     for (int srgb = 0; srgb < 2; srgb++) {
         if (srgb) printf("\n[sRGB: astcenc -ds against the same bcdec bytes]\n");
@@ -281,7 +326,7 @@ int main(int argc, char **argv) {
               CHECK(psnr(st.se_rgb, st.nrgb) >= c->psnr_rgb, "%s: RGB PSNR %.2f < %.1f", c->name, psnr(st.se_rgb, st.nrgb), c->psnr_rgb);
               CHECK(st.maxa <= c->max_a, "%s: alpha max error %d > %d", c->name, st.maxa, c->max_a);
               CHECK(psnr(st.se_a, st.na) >= c->psnr_a, "%s: alpha PSNR %.2f < %.1f", c->name, psnr(st.se_a, st.na), c->psnr_a); }
-            printf("%-30s %6d  %5d %4d %4d %4d %4d %5d | %5d %5s %7.2f | %5d %5s %7.2f\n", cats[ci].name, st.n, st.layout[0], st.layout[1], st.layout[2], st.layout[3], st.layout[4], st.swapped,
+            printf("%-30s %6d  %5d %4d %4d %4d %4d %4d %5d | %5d %5s %7.2f | %5d %5s %7.2f\n", cats[ci].name, st.n, st.layout[0], st.layout[1], st.layout[2], st.layout[3], st.layout[4], st.layout[5], st.swapped,
                    st.maxrgb, "", psnr(st.se_rgb, st.nrgb), st.maxa, "", psnr(st.se_a, st.na));
         }
     }

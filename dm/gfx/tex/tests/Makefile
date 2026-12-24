@@ -8,7 +8,7 @@ $(O)t_tex: t_tex.c ../nvn_deswizzle.c ../nvn_deswizzle.h ../../nvn/nvn_tex.c ../
 	$(CLANG) $(CFLAGS) -o $@ t_tex.c ../nvn_deswizzle.c ../../nvn/nvn_tex.c -lm
 $(O)t_fmt_mtl: t_fmt_mtl.m ../nvn_fmt_mtl.c ../nvn_fmt_mtl.h
 	$(CLANG) $(CFLAGS) -fobjc-arc -o $@ t_fmt_mtl.m ../nvn_fmt_mtl.c -framework Metal -framework Foundation
-bench_bc2astc_dread: bench_bc2astc_dread.c ../nvn_texkey.h ../nvn_bc2astc.c ../nvn_bc2astc.h ../bc2astc_core.h ../bc2astc_body.inc ../nvn_deswizzle.c ../../nvn/nvn_tex.c
+bench_bc2astc_dread: bench_bc2astc_dread.c ../nvn_texkey.h ../nvn_bc2astc.c ../nvn_bc2astc.h ../bc2astc_core.h ../bc2astc_body.inc ../bc7astc_body.inc ../nvn_deswizzle.c ../../nvn/nvn_tex.c
 	clang $(CFLAGS) -Wno-unused -o $@ bench_bc2astc_dread.c ../nvn_bc2astc.c ../nvn_deswizzle.c ../../nvn/nvn_tex.c -lz -lm
 # Real-data benchmark (Dread-specific, game data stays outside the repository): make bench ROMFS=<extracted RomFS> ASTCENC=<astcenc> OUT=<report folder> [KEEP='<keep table.tsv> 27']
 bench: bench_bc2astc_dread
@@ -32,7 +32,7 @@ coverage:
 	$(MAKE) O=cov/ SAN="$(COV_FLAGS)" cov/t_tex
 	-LLVM_PROFILE_FILE="$(call cov_profile,cov)" ./cov/t_tex
 	@$(call cov_export,cov)
-t_bc2astc: t_bc2astc.c ../nvn_bc2astc.c ../nvn_bc2astc.h ../bc2astc_core.h ../../../third_party/bcdec/bcdec.h
+t_bc2astc: t_bc2astc.c ../nvn_bc2astc.c ../nvn_bc2astc.h ../bc2astc_core.h ../bc2astc_body.inc ../bc7astc_body.inc ../../../third_party/bcdec/bcdec.h
 	clang $(CFLAGS) -o $@ t_bc2astc.c ../nvn_bc2astc.c -lm
 # Needs the astcenc binary (ARM-software/astc-encoder): make ASTCENC=/path/to/astcenc astc
 astc: t_bc2astc

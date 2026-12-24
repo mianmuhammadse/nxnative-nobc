@@ -179,7 +179,7 @@ enum { BC_NONE, BC_ASTC, BC_UNPACK };
 static int bc_store(VkFormat vf, VkImageType type, uint32_t samples, MTLPixelFormat *pf, int *bpp) {
     int nf = bc_nvn(vf); if (!nf || !mtl_no_bc()) return BC_NONE;
     uint32_t apf; int kind, mode = mtl_no_bc_astc_mode();
-    if (mode && nvn_bc_astc_fmt((uint32_t)nf, &apf, &kind) && (mode == 2 || kind == 1) && type != VK_IMAGE_TYPE_3D && samples <= 1) { *pf = (MTLPixelFormat)apf; *bpp = 0; return BC_ASTC; }
+    if (mode && nvn_bc_astc_fmt((uint32_t)nf, &apf, &kind) && (mode == 2 || kind == 1 || (mode == 3 && kind != 7)) && type != VK_IMAGE_TYPE_3D && samples <= 1) { *pf = (MTLPixelFormat)apf; *bpp = 0; return BC_ASTC; }
     uint32_t upf; int ub;
     if (nvn_bc_unpacked((uint32_t)nf, &upf, &ub)) { *pf = (MTLPixelFormat)upf; *bpp = ub; return BC_UNPACK; }
     return BC_NONE;

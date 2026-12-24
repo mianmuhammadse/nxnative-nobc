@@ -15,7 +15,7 @@ void bf_want_note(const char *key);
 
 // A GPU without BC textures (A15 / A16 ...): 1 when BC images must be stored as ASTC 4x4 (BC1-3) or decompressed (every other BC format), as the NVN layer does. DM_TEST_NO_BC=1 forces it
 int mtl_no_bc(void);
-int mtl_no_bc_astc_mode(void);   // DM_NO_BC_ASTC: 2 BC1-3 as ASTC (default), 1 BC1 only, 0 everything decompressed
+int mtl_no_bc_astc_mode(void);   // DM_NO_BC_ASTC: 2 BC1-3 and BC7 as ASTC (default), 3 BC1-3, 1 BC1 only, 0 everything decompressed
 // Memory pool: [mem, mem+size) is expanded outward to page boundaries to build a zero-copy buffer; look up the buffer and offset by GPU address (= CPU address)
 void mtl_pool_add(const void *mem, uint64_t size);
 void mtl_pool_add_flags(const void *mem, uint64_t size, uint32_t flags);

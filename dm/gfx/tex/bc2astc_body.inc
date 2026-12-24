@@ -25,15 +25,21 @@ BCA_K u8 bca_w4[4] = { 0, 21, 43, 64 };
 
 // ---- bit helpers on a 128-bit block held as four words ----
 BCA_FN void bca_putl(BCA_T u32 *w, u32 pos, u32 lim, u32 n, u32 v) {   // n bits of v at bit pos; bits at or past lim (and past 127) are dropped
-    for (u32 i = 0; i < n; i++) {
-        u32 p = pos + i;
-        if (p < lim && p < 128u && ((v >> i) & 1u)) w[p >> 5] |= 1u << (p & 31u);
-    }
+    u32 end = lim < 128u ? lim : 128u;
+    if (pos >= end) return;
+    if (n > end - pos) n = end - pos;
+    u32 i = pos >> 5, s = pos & 31u; v &= n < 32u ? (1u << n) - 1u : 0xFFFFFFFFu;
+    w[i] |= v << s;
+    if (s + n > 32u) w[i + 1u] |= v >> (32u - s);
 }
 BCA_FN u32 bca_getb(BCA_T const u32 *w, u32 p) { return (w[p >> 5] >> (p & 31u)) & 1u; }
 // Weights are stored from bit 127 downwards: stream bit i of tmp goes to block bit 127 - i
 BCA_FN void bca_rev(BCA_T u32 *out, BCA_T const u32 *tmp, u32 n) {
-    for (u32 i = 0; i < n; i++) if (bca_getb(tmp, i)) out[(127u - i) >> 5] |= 1u << ((127u - i) & 31u);
+    for (u32 i = 0; i * 32u < n; i++) {   // whole words: tmp holds nothing past bit n
+        u32 v = tmp[i];
+        v = ((v >> 1) & 0x55555555u) | ((v & 0x55555555u) << 1); v = ((v >> 2) & 0x33333333u) | ((v & 0x33333333u) << 2); v = ((v >> 4) & 0x0F0F0F0Fu) | ((v & 0x0F0F0F0Fu) << 4);
+        v = ((v >> 8) & 0x00FF00FFu) | ((v & 0x00FF00FFu) << 8); out[3u - i] |= (v >> 16) | (v << 16);
+    }
 }
 // Integer sequence encoding with trits: value v = trit * 2^nb + m. Writes the stream at bit pos, returns its length n*nb + ceil(8n/5). The last group is cut after the length.
 BCA_FN u32 bca_ise_trit(BCA_T u32 *dst, u32 pos, BCA_T const u32 *vals, u32 n, u32 nb) {

@@ -1,4 +1,4 @@
-// The GPU's own ASTC decoder against bcdec: BC1 / BC2 / BC3 blocks are transcoded (nvn_bc2astc.c), uploaded as ASTC 4x4 LDR and sRGB textures and read back through a compute kernel
+// The GPU's own ASTC decoder against bcdec: BC1 / BC2 / BC3 / BC7 blocks are transcoded (nvn_bc2astc.c), uploaded as ASTC 4x4 LDR and sRGB textures and read back through a compute kernel
 // (what a shader samples). astcenc (tests/t_bc2astc.c in dm/gfx/tex) is the reference decoder there; this checks the hardware agrees, layout by layout.
 // Usage: t_astc_hw [-v]
 #import <Metal/Metal.h>
@@ -15,6 +15,10 @@ static uint64_t rng = 0x9E3779B97F4A7C15ull;
 static uint32_t rnd(void) { rng ^= rng << 13; rng ^= rng >> 7; rng ^= rng << 17; return (uint32_t)(rng >> 16); }
 static void gen(int kind, uint8_t *b) {   // as t_bc2astc_gpu.m: families that reach every layout
     for (int i = 0; i < 16; i++) b[i] = (uint8_t)rnd();
+    if (kind == 7) {   // BC7 mode 5, the most used: one colour line and an alpha of its own, or (a third) one alpha, or a solid block; what the other modes lose is t_bc2astc's to measure
+        b[0] = (uint8_t)((b[0] & 0xc0) | 0x20); b[0] &= 0x3f; uint32_t m = rnd() % 6; if (m < 2) { for (int i = 12; i < 16; i++) b[i] = 0; } if (m == 0) for (int i = 8; i < 12; i++) b[i] = 0;
+        return;
+    }
     uint8_t *c = kind == 1 ? b : b + 8; uint32_t mode = rnd() % 12, c0 = c[0] | c[1] << 8, c1 = c[2] | c[3] << 8;
     if (mode == 1) c[4] = c[5] = c[6] = c[7] = (uint8_t)(0x55 * (rnd() & 3));
     if (mode == 2) c1 = c0;
@@ -41,10 +45,10 @@ int main(void) {
         id<MTLCommandQueue> q = [dev newCommandQueue];
         const uint32_t nbx = 256, nby = 128, n = nbx * nby, W = nbx * 4, H = nby * 4;
         int fails = 0; const char *ln[5] = {"L0", "L1a", "L1b", "L2", "L3"};
-        for (int srgb = 0; srgb < 2; srgb++) for (int kind = 1; kind <= 3; kind++) {
+        for (int srgb = 0; srgb < 2; srgb++) for (int kind = 1; kind <= 7; kind += kind == 3 ? 4 : 1) {
             uint8_t *bc = malloc((size_t)n * 16), *astc = malloc((size_t)n * 16); uint8_t *lay = malloc(n); uint8_t (*ref)[16][4] = malloc((size_t)n * 64);
             for (uint32_t i = 0; i < n; i++) { gen(kind, bc + (size_t)i * 16); uint32_t r = nvn_bc2astc_block(kind, bc + (size_t)i * 16, astc + (size_t)i * 16); lay[i] = (uint8_t)(r & 0xff);
-                if (kind == 1) bcdec_bc1(bc + (size_t)i * 16, ref[i], 16); else if (kind == 2) bcdec_bc2(bc + (size_t)i * 16, ref[i], 16); else bcdec_bc3(bc + (size_t)i * 16, ref[i], 16); }
+                if (kind == 1) bcdec_bc1(bc + (size_t)i * 16, ref[i], 16); else if (kind == 2) bcdec_bc2(bc + (size_t)i * 16, ref[i], 16); else if (kind == 7) bcdec_bc7(bc + (size_t)i * 16, ref[i], 16); else bcdec_bc3(bc + (size_t)i * 16, ref[i], 16); }
             MTLTextureDescriptor *d = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:srgb ? MTLPixelFormatASTC_4x4_sRGB : MTLPixelFormatASTC_4x4_LDR width:W height:H mipmapped:NO];
             d.storageMode = MTLStorageModeShared; d.usage = MTLTextureUsageShaderRead;
             id<MTLTexture> t = [dev newTextureWithDescriptor:d];
@@ -67,8 +71,8 @@ int main(void) {
                 }
                 int L = lay[i]; cnt[L]++; if (mx > worst[L]) worst[L] = mx; if (ma > worst_a[L]) worst_a[L] = ma;
                 // L3 carries four alpha levels per block, so its alpha differs from bcdec by design (the benchmark measures how much); everything else must agree within 4 levels (L3 colour: within its own endpoint precision)
-                float tol_rgb = L == 4 ? (srgb ? 12.0f : 6.0f) : 4.0f;   // L3's colour endpoints have 48 levels (measured by the benchmark: about 5 of 255; an sRGB texture is compared after the linear conversion, which magnifies dark values)
-                if (mx > tol_rgb || (L != 4 && ma > 4.0f) || (L == 4 && ma > 80.0f)) { bad[L]++; if (firstbad[L] < 0) firstbad[L] = (int)i; }
+                float tol_rgb = kind == 7 && L == 3 ? (srgb ? 12.0f : 6.0f) : L == 4 && kind != 7 ? (srgb ? 12.0f : 6.0f) : 4.0f;   // L3's colour endpoints have 48 levels (measured by the benchmark: about 5 of 255; an sRGB texture is compared after the linear conversion, which magnifies dark values)
+                if (mx > tol_rgb || (L != 4 && ma > (kind == 7 ? 6.0f : 4.0f)) || (L == 4 && ma > (kind == 7 ? 4.0f : 80.0f))) { bad[L]++; if (firstbad[L] < 0) firstbad[L] = (int)i; }
             }
             printf("%s BC%d: ", srgb ? "sRGB" : "LDR ", kind);
             for (int l = 0; l < 5; l++) if (cnt[l]) printf("%s %ld blocks, %ld off (worst RGB %.1f, alpha %.1f)  ", ln[l], cnt[l], bad[l], worst[l], worst_a[l]);

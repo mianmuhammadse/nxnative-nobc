@@ -11,4 +11,5 @@ typedef uint32_t u32; typedef int32_t s32; typedef int64_t s64; typedef uint64_t
 
 #define BCA_BODY(...) __VA_ARGS__
 #include "bc2astc_body.inc"
+#include "bc7astc_body.inc"   // BC7
 #undef BCA_BODY

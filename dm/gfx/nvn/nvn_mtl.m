@@ -7679,18 +7679,18 @@ static int tex_atomic_capable(id<MTLTexture> base) { return pf_atomic(base.pixel
 static int no_bc(void) {
     static int v = -1;
     if (v < 0) { const char *e = getenv("DM_TEST_NO_BC"); v = (e && *e && strcmp(e, "0")) || ![g_dev supportsBCTextureCompression];
-        if (v) MLOG("the GPU has no BC compressed formats%s: BC textures are stored as ASTC 4x4 (BC1–3) or decompressed (see the DM_NO_BC_ASTC line)", e && *e && strcmp(e, "0") ? " (test switch DM_TEST_NO_BC)" : ""); }
+        if (v) MLOG("the GPU has no BC compressed formats%s: BC textures are stored as ASTC 4x4 (BC1–3, BC7) or decompressed (see the DM_NO_BC_ASTC line)", e && *e && strcmp(e, "0") ? " (test switch DM_TEST_NO_BC)" : ""); }
     return v;
 }
 static int bc_unpack(uint32_t nvn_fmt, uint32_t *pf, int *bpp) { return no_bc() && nvn_bc_unpacked(nvn_fmt, pf, bpp); }
-// No BC: BC1, BC2 and BC3 are stored as ASTC 4x4 (8 bits per texel, a quarter of RGBA8) by transcoding every BC block into one ASTC block at upload (nvn_bc2astc.h, bc2astc_core.h; GPU kernel `bca`). BC4 / BC5 / BC6H / BC7 and 3D textures stay decompressed.
-// DM_NO_BC_ASTC=all (default) | bc1 (BC1 only) | 0 (everything decompressed to RGBA8, the A/B reference). BC3 alpha carries real data in some games and ASTC keeps four alpha levels per block (about 30 dB), so a game profile can list
+// No BC: BC1, BC2, BC3 and BC7 are stored as ASTC 4x4 (8 bits per texel, a quarter of RGBA8) by transcoding every BC block into one ASTC block at upload (nvn_bc2astc.h, bc2astc_core.h; GPU kernel `bca`). BC4 / BC5 / BC6H and 3D textures stay decompressed.
+// DM_NO_BC_ASTC=all (default) | bc123 (BC7 decompressed to RGBA8: the A/B for BC7) | bc1 (BC1 only) | 0 (everything decompressed to RGBA8, the A/B reference). BC3 alpha carries real data in some games and ASTC keeps four alpha levels per block (about 30 dB), so a game profile can list
 // the packaged BC3 textures that stay RGBA8 (dm/games/<id>/bc3_keep_rgba8.tsv, written by tests/bench_bc2astc_dread.c, keyed by nvn_texkey of their storage); DM_NO_BC_ASTC_KEEP=0 ignores the list (A/B)
 static int keep_on(void);
 static int astc_mode(void) {
     static int v = -1;
-    if (v < 0) { const char *e = getenv("DM_NO_BC_ASTC"); v = !e || !*e || !strcmp(e, "all") ? 2 : (!strcmp(e, "bc1") ? 1 : (!strcmp(e, "0") ? 0 : 2));
-        MLOG("no BC: DM_NO_BC_ASTC=%s: %s%s", e && *e ? e : "(unset) all", v == 2 ? "BC1, BC2 and BC3 are stored as ASTC 4x4 (8 bits per texel), BC4 / BC5 / BC6H / BC7 and 3D textures decompressed" : v == 1 ? "BC1 is stored as ASTC 4x4, every other BC format decompressed" : "every BC format is decompressed to RGBA8 / R8 / RG8 / RGBA16F",
+    if (v < 0) { const char *e = getenv("DM_NO_BC_ASTC"); v = !e || !*e || !strcmp(e, "all") ? 2 : (!strcmp(e, "bc1") ? 1 : !strcmp(e, "bc123") ? 3 : (!strcmp(e, "0") ? 0 : 2));
+        MLOG("no BC: DM_NO_BC_ASTC=%s: %s%s", e && *e ? e : "(unset) all", v == 2 ? "BC1, BC2, BC3 and BC7 are stored as ASTC 4x4 (8 bits per texel), BC4 / BC5 / BC6H and 3D textures decompressed" : v == 3 ? "BC1, BC2 and BC3 are stored as ASTC 4x4, BC7 and every other BC format decompressed" : v == 1 ? "BC1 is stored as ASTC 4x4, every other BC format decompressed" : "every BC format is decompressed to RGBA8 / R8 / RG8 / RGBA16F",
              v && !keep_on() ? " (DM_NO_BC_ASTC_KEEP=0: the BC3 keep table is ignored)" : ""); }
     return v;
 }
@@ -7712,7 +7712,7 @@ static void keep_load(NSString *path) {   // optional table beside shader_map.ts
 static int bc_astc(const tex_t *t, uint32_t *pf) {
     if (!no_bc()) return 0;
     int mode = astc_mode(); uint32_t apf; int kind;
-    if (!mode || !nvn_bc_astc_fmt((uint32_t)t->d.format, &apf, &kind) || (mode == 1 && kind != 1)) return 0;
+    if (!mode || !nvn_bc_astc_fmt((uint32_t)t->d.format, &apf, &kind) || (mode == 1 && kind != 1) || (mode == 3 && kind == 7)) return 0;
     if (t->d.target == 2 || t->d.samples > 1) return 0;   // 3D stays RGBA8 (Metal's ASTC support for 3D textures is not verified)
     if (kind == 3 && g_keep_n && keep_on() && t->has_layout && t->mem) {
         uint64_t sk = t->serial; pthread_mutex_lock(&g_keep_mu);
@@ -12515,7 +12515,7 @@ static void *tex_mtl_resolve(const tex_t *ct, int *in_storage, int retired, id<M
     return tex_mtl_result(got, owned);
 }
 // Live textures by NVN source format and what they are stored as (the memory line's second line): the NVN format is attached to each MTLTexture the host creates for a game texture (tex_tag_format), the stored format is the Metal one.
-// Source classes: BC1 (0x41 / 0x42 / 0x45 / 0x46), BC2, BC3, BC4, BC5, BC7, BC6H, other formats; stored: native BC, ASTC 4x4 (BC1-3 on a GPU without BC), decompressed (R8 / RG8 / RGBA8 / RGBA16F), or the format itself. Textures made elsewhere (sparse, packaged) are not counted
+// Source classes: BC1 (0x41 / 0x42 / 0x45 / 0x46), BC2, BC3, BC4, BC5, BC7, BC6H, other formats; stored: native BC, ASTC 4x4 (BC1-3 and BC7 on a GPU without BC), decompressed (R8 / RG8 / RGBA8 / RGBA16F), or the format itself. Textures made elsewhere (sparse, packaged) are not counted
 static const void *const k_tex_fmt_key = &k_tex_fmt_key;
 static void tex_tag_format(id<MTLTexture> mt, uint32_t nvn_fmt) { objc_setAssociatedObject(mt, k_tex_fmt_key, @(nvn_fmt), OBJC_ASSOCIATION_RETAIN_NONATOMIC); }
 static int tex_src_class(uint32_t f) {   // 0 non-BC, 1 BC1, 2 BC2, 3 BC3, 4 BC4, 5 BC5, 6 BC6H, 7 BC7
