@@ -295,6 +295,8 @@ t_refl: t_refl.m ../nvn/nvn_refl.m ../nvn/nvn_refl.h
 	clang -O1 -g -Wall -I../nvn -fobjc-arc -o $@ t_refl.m ../nvn/nvn_refl.m -framework Metal -framework Foundation
 t_hmap: t_hmap.c ../nvn/nvn_hmap.h
 	clang -O1 -Wall -o $@ t_hmap.c
+t_ft_hash: t_ft_hash.c ../nvn/nvn_ft_hash.h
+	clang -O1 -Wall -Wextra -Werror -o $@ t_ft_hash.c
 t_aniso: t_aniso.c ../nvn/nvn_aniso.h
 	clang -O1 -Wall -Wextra -Werror -o $@ t_aniso.c
 t_aniso_replay: $(OBJ_DIR)/t/t_aniso_replay.m.o $(MTL_T_OBJ)
@@ -501,6 +503,9 @@ sparse_bc_astc: $(OBJ_DIR)/t/sparse_bc_astc.m.o $(MTL_T_NOHLE_OBJ)
 # The no-BC budget counts the sparse placement heaps with the textures made whole, at a small size (20 MB budget, 16 MB heaps): not a t_ test, not in `make run`. Run by hand: ./sparse_heap_cap
 sparse_heap_cap: $(OBJ_DIR)/t/sparse_heap_cap.m.o $(MTL_T_NOHLE_OBJ)
 	clang $(CFLAGS) -fobjc-arc -o $@ $^ $(FW)
+# BC arrays and cubes uploaded without BC: one deswizzle for a run of layers, a conversion kernel job for each: not a t_ test, not in `make run`. Run by hand: ./nobc_layers_up
+nobc_layers_up: $(OBJ_DIR)/t/nobc_layers_up.m.o $(MTL_T_OBJ)
+	clang $(CFLAGS) -fobjc-arc -o $@ $^ $(FW)
 # A probe, not a test (no t_ prefix: not in `make run`): the sparse tile shapes of this GPU, with no texture made and no GPU work. Run by hand: ./probe_sparse_tiles
 probe_sparse_tiles: probe_sparse_tiles.m
 	clang -O1 -g -Wall -fobjc-arc -o $@ probe_sparse_tiles.m -framework Foundation -framework Metal
@@ -553,12 +558,14 @@ check_t_present_queue: t_present_queue
 	MTL_DEBUG_LAYER=1 DM_NVN_ENC_THREAD=1 DM_PRESENT_QUEUE=1 ./t_present_queue snap
 	MTL_DEBUG_LAYER=1 DM_NVN_ENC_THREAD=0 ./t_present_queue auto
 	MTL_DEBUG_LAYER=1 DM_NVN_ENC_THREAD=1 ./t_present_queue auto
+# Presents through MetalFX's Metal 4 spatial scaler, which macOS 26's Metal validation stops on a setting with no public API ("_outputTextureBarrierStages not set"): validated from macOS 27
+MFX_PRESENT_DEBUG = $(if $(filter 26.%,$(shell sw_vers -productVersion)),,MTL_DEBUG_LAYER=1)
 t_present_copy: $(OBJ_DIR)/t/t_present_copy.m.o $(MTL_T_OBJ)
 	clang $(CFLAGS) -fobjc-arc -o $@ $^ $(FW)
 .PHONY: check_t_present_copy
 check_t_present_copy: t_present_copy
-	MTL_DEBUG_LAYER=1 DM_NVN_ENC_THREAD=0 DM_PRESENT_QUEUE=1 ./t_present_copy
-	MTL_DEBUG_LAYER=1 DM_NVN_ENC_THREAD=1 DM_PRESENT_QUEUE=1 ./t_present_copy
+	$(MFX_PRESENT_DEBUG) DM_NVN_ENC_THREAD=0 DM_PRESENT_QUEUE=1 ./t_present_copy
+	$(MFX_PRESENT_DEBUG) DM_NVN_ENC_THREAD=1 DM_PRESENT_QUEUE=1 ./t_present_copy
 	MTL_DEBUG_LAYER=1 DM_NVN_ENC_THREAD=0 DM_PRESENT_QUEUE=0 ./t_present_copy
 t_present_hdr_copy: $(OBJ_DIR)/t/t_present_hdr_copy.m.o $(MTL_T_OBJ)
 	clang $(CFLAGS) -fobjc-arc -o $@ $^ $(FW)
@@ -586,8 +593,8 @@ t_framegen: $(OBJ_DIR)/t/t_framegen.m.o $(MTL_T_NOHLE_OBJ)
 	clang $(CFLAGS) -fobjc-arc -o $@ $^ $(FW)
 .PHONY: check_t_framegen
 check_t_framegen: t_framegen
-	MTL_DEBUG_LAYER=1 ./t_framegen
-	MTL_DEBUG_LAYER=1 ./t_framegen size
+	$(MFX_PRESENT_DEBUG) ./t_framegen
+	$(MFX_PRESENT_DEBUG) ./t_framegen size
 .PHONY: check_t_present_snap
 check_t_present_snap: t_present_snap
 	DM_NVN_ENC_THREAD=1 MTL_DEBUG_LAYER=1 ./t_present_snap suspend
