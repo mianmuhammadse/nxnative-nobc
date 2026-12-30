@@ -53,6 +53,6 @@ The SDK runs the Discord login itself through AuthenticationServices, so the app
 
 Everything is in new files except three hook lines marked `fork: discord`:
 - `dm/ios/tools/build_ipa.sh`: `fork_discord.sh prepare` after the Info.plist keys, and `fork_discord.sh embed` after the built app is found
-- `dm/ios/Sources/front_ios.m`: `dm_discord_game_started()` at the end of `startGame`, before `front_ios_boot()`
+- `dm/ios/Sources/front_ios.m`: `dm_discord_game_started()` at the end of `finishStartGame`, before `front_ios_boot()`
 
 After a merge, `git grep -n 'fork: discord' -- dm/ios` must still list the three lines in those places. If upstream moves the code around them, put each hook back at the same point.
