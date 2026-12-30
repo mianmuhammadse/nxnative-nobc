@@ -14,7 +14,9 @@ MSL_H = ../../host/gen/msl-macosx/host_msl_gen.h
 CCACHE ?=
 CLANG = $(CCACHE) clang
 DEBUG ?= -g
-CFLAGS=-O1 $(DEBUG) -Wall -Wno-unused-function -I../../host -I../nvn/include -I$(dir $(MSL_H))
+# CI's build check compiles the tests it does not run with OPT=-O0: the same errors and the same link, without the optimizer's time
+OPT ?= -O1
+CFLAGS=$(OPT) $(DEBUG) -Wall -Wno-unused-function -I../../host -I../nvn/include -I$(dir $(MSL_H))
 GFX=$(filter-out ../nvn/hle_nvn.c,$(sort $(wildcard ../nvn/*.c ../nvn/*.m ../nvn/*.S ../tex/*.c ../tex/*.m)))
 GFX_H=$(filter-out ../nvn/dmsh_chain.h,$(wildcard ../nvn/*.h ../nvn/*.inc ../nvn/include/*.h ../tex/*.h)) ../../host/hle.h ../../host/registration.h $(GAME_H) $(MSL_H)
 .DEFAULT_GOAL := t_nvn   # keep the default goal explicit before generated-header rules
@@ -28,7 +30,7 @@ FW=-framework Metal -framework MetalFX -framework Foundation -framework IOKit -f
 MTL_T_DEP=../nvn/hle_nvn.c ../../host/game_profile.c ../../host/crash.c ../../host/hle_bigstack.c t_host_stubs.c $(GFX) $(GFX_H)
 MTL_T_SRC=../nvn/hle_nvn.c ../../host/game_profile.c ../../host/crash.c ../../host/hle_bigstack.c t_host_stubs.c $(filter-out ../nvn/nvn_mtl.m,$(GFX))
 # Shared objects under build/obj: one object tree across all games, compiling MTL_T_SRC / REGISTRATION_SRC once instead of per game or per test.
-OBJ_DIR = build/obj$(if $(DEBUG),,-nog)
+OBJ_DIR = build/obj$(if $(DEBUG),,-nog)$(filter-out -O1,$(OPT))
 to_obj = $(foreach s,$(1),$(patsubst ../%,$(2)/up/%,$(patsubst ../../%,$(2)/up2/%,$(if $(filter ../%,$(s)),$(s),$(2)/t/$(s)))).o)
 MTL_T_OBJ = $(call to_obj,$(MTL_T_SRC),$(OBJ_DIR))
 MTL_T_NOHLE_OBJ = $(filter-out $(OBJ_DIR)/up/nvn/hle_nvn.c.o,$(MTL_T_OBJ))
@@ -488,7 +490,10 @@ pool-stats-tsan: t_pool_stats_tsan
 	TSAN_OPTIONS=halt_on_error=1:abort_on_error=0 ./t_pool_stats_tsan   # exit, not abort: the crash handler would report the abort
 t_htab_update: $(OBJ_DIR)/t/t_htab_update.m.o $(MTL_T_OBJ)
 	clang $(CFLAGS) -fobjc-arc -o $@ $^ $(FW)
-check_t_htab_update: RUN_ENV = MTL_DEBUG_LAYER=1
+.PHONY: check_t_htab_update
+check_t_htab_update: t_htab_update
+	MTL_DEBUG_LAYER=1 ./t_htab_update
+	MTL_DEBUG_LAYER=1 DM_NVN_UB_PARTIAL=0 ./t_htab_update
 t_pool_standin_sparse: $(OBJ_DIR)/t/t_pool_standin_sparse.m.o $(MTL_T_NOHLE_OBJ)
 	clang $(CFLAGS) -fobjc-arc -o $@ $^ $(FW)
 check_t_pool_standin_sparse: RUN_ENV = MTL_DEBUG_LAYER=1
@@ -854,7 +859,7 @@ t_pkg_edges_oom: $(OBJ_DIR)/t/t_pkg_edges_oom.m.o $(MTL_T_OBJ)
 	clang $(CFLAGS) -fobjc-arc -o $@ $^ $(FW)
 .PHONY: check_t_pso_admission
 check_t_pso_admission: t_pso_admission
-	@for mode in aggregate fragmented empty unknown map-fail exact ample native; do ./t_pso_admission $$mode || exit $$?; done
+	@for mode in aggregate fragmented empty unknown map-fail exact ample native os-rules bundle-os-mismatch device-os-mismatch; do ./t_pso_admission $$mode || exit $$?; done
 t_pso_stall: $(OBJ_DIR)/t/t_pso_stall.m.o $(MTL_T_OBJ)
 	clang $(CFLAGS) -fobjc-arc -o $@ $^ $(FW)
 check_t_pso_stall: RUN_ENV = MTL_DEBUG_LAYER=1
@@ -1030,9 +1035,9 @@ t_image_attachment_store: $(OBJ_DIR)/t/t_image_attachment_store.m.o $(MTL_T_OBJ)
 check_t_image_attachment_store: RUN_ENV = MTL_DEBUG_LAYER=1
 t_image_primitive_id: $(OBJ_DIR)/t/t_image_primitive_id.m.o $(MTL_T_OBJ)
 	clang $(CFLAGS) -fobjc-arc -o $@ $^ $(FW)
-t_unwritten_store: $(OBJ_DIR)/t/t_unwritten_store.m.o $(MTL_T_OBJ)
+t_unwritten_store: $(OBJ_DIR)/t/t_unwritten_store.m.o $(MTL_T_NOHLE_OBJ)
 	clang $(CFLAGS) -fobjc-arc -o $@ $^ $(FW)
-check_t_unwritten_store: RUN_ENV = MTL_DEBUG_LAYER=1
+check_t_unwritten_store: RUN_ENV = MTL_DEBUG_LAYER=1 MTL_DEBUG_LAYER_VALIDATE_LOAD_ACTIONS=1
 t_upgrade_alias: $(OBJ_DIR)/t/t_upgrade_alias.m.o $(MTL_T_OBJ)
 	clang $(CFLAGS) -fobjc-arc -o $@ $^ $(FW)
 check_t_upgrade_alias: RUN_ENV = MTL_DEBUG_LAYER=1
@@ -1481,6 +1486,15 @@ check_t_ub_snap: t_ub_snap
 	MTL_DEBUG_LAYER=1 DM_NVN_UB_SNAP=1 DM_NVN_ENC_THREAD=1 ./t_ub_snap
 	MTL_DEBUG_LAYER=1 DM_NVN_UB_SNAP=0 DM_NVN_ENC_THREAD=1 ./t_ub_snap
 
+# Short-bound uniform buffer padding (ub_padded) GPU-write coherence (issue #4510)
+t_ub_padded: $(OBJ_DIR)/t/t_ub_padded.m.o $(MTL_T_NOHLE_OBJ)
+	clang $(CFLAGS) -fobjc-arc -o $@ $^ $(FW)
+.PHONY: check_t_ub_padded
+check_t_ub_padded: t_ub_padded
+	MTL_DEBUG_LAYER=1 DM_NVN_UB_PARTIAL=1 ./t_ub_padded
+	MTL_DEBUG_LAYER=1 DM_NVN_UB_PARTIAL=0 DM_NVN_UB_DEFER=0 ./t_ub_padded
+	MTL_DEBUG_LAYER=1 DM_NVN_UB_SNAP=0 ./t_ub_padded
+
 # Submit-time buffer-to-texture upload snapshots (DM_NVN_B2T_SNAP, issue #3711)
 t_b2t_snap: $(OBJ_DIR)/t/t_b2t_snap.m.o $(MTL_T_NOHLE_OBJ)
 	clang $(CFLAGS) -fobjc-arc -o $@ $^ $(FW)
@@ -1516,6 +1530,11 @@ t_pv_mesh: t_pv_mesh.m ../tools/dmsh_pvm.py ../tools/dmsh_rewrite.py ../msl/mdx.
 .PHONY: check_t_pv_mesh
 check_t_pv_mesh: t_pv_mesh
 	MTL_DEBUG_LAYER=1 ./t_pv_mesh
+t_pv_mesh_sib: t_pv_mesh_sib.m ../tools/dmsh_pvm.py ../tools/dmsh_rewrite.py ../msl/mdx.metal
+	clang -O1 $(DEBUG) -Wall -Wno-unused-function -fobjc-arc -o $@ t_pv_mesh_sib.m -framework Metal -framework Foundation
+.PHONY: check_t_pv_mesh_sib
+check_t_pv_mesh_sib: t_pv_mesh_sib
+	MTL_DEBUG_LAYER=1 ./t_pv_mesh_sib
 
 # Native Yaz0 decoder used by shader_split.py (dm/gfx/tools/yaz0.c): CPU test and exact-buffer ASan/UBSan target (also brings yaz0.c into lint_c.py compdb)
 t_yaz0: t_yaz0.c ../tools/yaz0.c

@@ -95,6 +95,10 @@ class PipelineParser:
         lib.prewarm_skey_size.restype = ctypes.c_size_t
         lib.prewarm_parsed_size.argtypes = []
         lib.prewarm_parsed_size.restype = ctypes.c_size_t
+        lib.prewarm_sparse_offset.argtypes = []
+        lib.prewarm_sparse_offset.restype = ctypes.c_size_t
+        lib.prewarm_sb_checked_offset.argtypes = []
+        lib.prewarm_sb_checked_offset.restype = ctypes.c_size_t
         lib.prewarm_validate_rows.argtypes = [ctypes.c_char_p, ctypes.c_size_t, ctypes.c_size_t,
                                               ctypes.c_int, ctypes.c_size_t]
         lib.prewarm_validate_rows.restype = ctypes.c_size_t
@@ -126,6 +130,7 @@ class PipelineParser:
             raise RuntimeError(f'prewarm_parsed_t size mismatch ({ctypes.sizeof(ParsedRow)} != {parsed_size})')
         self._lib = lib
         self._row_type = ParsedRow
+        self.legacy_offsets = (int(lib.prewarm_sparse_offset()), int(lib.prewarm_sb_checked_offset()))
 
     def validate_rows(self, data: bytes, offset: int = 0, *, allow_comments: bool = False, start_line: int = 2) -> int:
         return int(self._lib.prewarm_validate_rows(data, offset, len(data), 1 if allow_comments else 0, start_line))
@@ -193,6 +198,18 @@ def row_key(row: str, parsed: dict[str, ParsedPipeline | None]) -> RowKey:
             return ()
         return (*row.split('\t')[:-1], info[4])
     return tuple(row.split('\t'))
+
+
+def stored_row(row: str, parsed: dict[str, ParsedPipeline | None], legacy_offsets: tuple[int, ...]) -> str:
+    """The row as a manifest keeps it: the parser reads 1 in pso_key.sparse and sb_checked as 0, older hosts do not."""
+    if parsed.get(row) is None:
+        return row
+    prefix, sep, hex_key = row.rpartition('\t')
+    for offset in legacy_offsets:
+        hex_off = 2 * offset
+        if sep and hex_key[hex_off:hex_off + 2] == '01':
+            hex_key = f'{hex_key[:hex_off]}00{hex_key[hex_off + 2:]}'
+    return f'{prefix}{sep}{hex_key}'
 
 
 def check_stages(row: str, parsed: dict[str, ParsedPipeline | None], shaders: dict[str, str]) -> str:
@@ -507,9 +524,11 @@ def plan_profile(parser: PipelineParser, directory: Path, specs: Sequence[Captur
                 elif not shaders and row.startswith('M\t') and not title.startswith('04'):
                     counts['stage mismatch'] += 1
                 else:
+                    stored = stored_row(row, parsed, parser.legacy_offsets)
                     seen.add(key)
                     seen_raw.add(row)
-                    additions.append(row + '\n')
+                    seen_raw.add(stored)
+                    additions.append(stored + '\n')
                     kinds[row[0]] += 1
                     counts['added'] += 1
                     versions[capture.version] = None
@@ -569,6 +588,7 @@ def prune_profile(parser: PipelineParser, directory: Path, local_profiles: dict[
     kept_lines: list[str] = []
     pending_inbox_header: str | None = None
     kept_count = 0
+    rewritten = 0
     removed: Counter[str] = Counter()
     for line in lines:
         if not line:
@@ -600,10 +620,13 @@ def prune_profile(parser: PipelineParser, directory: Path, local_profiles: dict[
         if pending_inbox_header is not None:
             kept_lines.append(pending_inbox_header)
             pending_inbox_header = None
-        kept_lines.append(line)
+        stored = stored_row(line, parsed, parser.legacy_offsets)
+        if stored != line:
+            rewritten += 1
+        kept_lines.append(stored)
         kept_count += 1
     removed_total = sum(removed.values())
-    if removed_total == 0 and remove is None:
+    if removed_total == 0 and rewritten == 0 and remove is None:
         return 'clean', kept_count, 0
     content = ('\n'.join(kept_lines) + '\n') if kept_lines else HEADER
     if content == seed and remove is None:
@@ -611,8 +634,9 @@ def prune_profile(parser: PipelineParser, directory: Path, local_profiles: dict[
     name = profile.get('name', title) if profile is not None else title
     breakdown = ', '.join(f'{count:,} {kind}' for kind, count in sorted(removed.items()))
     detail = f' ({breakdown})' if breakdown else ''
-    print(f'{display_label(name, title)}: kept {kept_count:,}, removed {removed_total:,}{detail}')
-    message = f'Prune {removed_total:,} rows{detail} against shader maps ({kept_count:,} kept).'
+    norm_note = f', normalized {rewritten:,}' if rewritten else ''
+    print(f'{display_label(name, title)}: kept {kept_count:,}, removed {removed_total:,}{detail}{norm_note}')
+    message = f'Prune {removed_total:,} rows{detail}{norm_note} against shader maps ({kept_count:,} kept).'
     result.updates.append(Update(path, original, gzip_bytes(content), name, message, remove, remove_original))
     return 'pruned', kept_count, removed_total
 

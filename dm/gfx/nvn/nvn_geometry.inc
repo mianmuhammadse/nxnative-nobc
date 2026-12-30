@@ -139,12 +139,17 @@ static __attribute__((noinline, cold)) void vertex_dump(__unsafe_unretained NvSh
     memcpy((uint8_t *)output.contents + offset, &gc, sizeof gc);
     p_draw range = {.first = (int32_t)lo, .count = (int32_t)span, .instances = 1, .base_instance = (int32_t)(info[3] & UINT32_MAX)};
     vbuf_prepare(&vs->rf, &range, NULL);   // the vertices the capture reads: streams it reads past get zeros there (vbuf_need)
-    enc_close_blit();
-    MTL4RenderPassDescriptor *rd = [MTL4RenderPassDescriptor new]; rd.renderTargetWidth = rd.renderTargetHeight = rd.defaultRasterSampleCount = 1;
-    id<MTL4RenderCommandEncoder> en = enc_r_begin(rd); enc_r_pso(en, ps);
-    { int bad = bind_vbufs(en, &vs->rf, &range, NULL); if (bad >= 0) { RED_ONCE(158, "vertex stream %d's buffer %#llx is in no memory pool; draw skipped", bad, (unsigned long long)S.vbuf[bad].address); enc_r_end(en); return; } }
-    vconv_bind(en, vs, 1, &range, NULL); args_dirty_all(); encode_args(en, vs, 0, 1); enc_r_vbuf(en, 13, gpu);
-    enc_r_draw_instanced(en, MTLPrimitiveTypePoint, lo, span, 1, (uint32_t)info[3]); enc_r_end(en);
+    ub_padded_prepare_sh(vs, 0, 1);
+    id<MTL4RenderCommandEncoder> en;
+    for (int tries = 0;; tries++) {
+        en = side_render(); enc_r_pso(en, ps);
+        { int bad = bind_vbufs(en, &vs->rf, &range, NULL); if (bad >= 0) { RED_ONCE(158, "vertex stream %d's buffer %#llx is in no memory pool; draw skipped", bad, (unsigned long long)S.vbuf[bad].address); side_end(); return; } }
+        vconv_bind(en, vs, 1, &range, NULL); args_dirty_all(); encode_args(en, vs, 0, 1);
+        if (!side_lost(tries)) break;
+    }
+    if (!g_side_enc) return;
+    enc_r_vbuf(en, 13, gpu);
+    enc_r_draw_instanced(en, MTLPrimitiveTypePoint, lo, span, 1, (uint32_t)info[3]); side_end();
     mdi_wait();
     char filename[1200]; if (all) snprintf(filename,sizeof filename,"%s_%04u_%s.bin",path,number,vs->key); else strlcpy(filename,path,sizeof filename);
     FILE *f = fopen(filename, "wb"); if (f) { uint32_t header[4] = {lo, (uint32_t)span, all ? 4u : 144u, (uint32_t)info[3]}; fwrite(header, sizeof header, 1, f);
@@ -407,8 +412,8 @@ static uint32_t geo_mesh_prims(id<MTLFunction> f) {
 }
 static struct { NvShader *vs, *lean; id<MTLFunction> f; } g_geo_mesh_last;
 // Why a geometry draw took the compute path (geo_mesh_fn, geo_mesh_draw, geo_draw_), counted per pair for the log's "geometry compute path" line (mtl_geocomp_stats)
-enum { GCP_OFF, GCP_PRIM, GCP_INST, GCP_IND, GCP_INDEX, GCP_RAST, GCP_VS, GCP_STAGES, GCP_LEAN, GCP_NOLIB, GCP_IB, GCP_PSO, GCP_SPLIT, GCP_N };
-static const char *const g_gcp_name[GCP_N] = {"mesh draws off", "not a triangle list", "instanced", "indirect", "restart or index type", "rasterizer discard or transform feedback",
+enum { GCP_OFF, GCP_PRIM, GCP_IND, GCP_SHORT, GCP_INST, GCP_INDEX, GCP_RAST, GCP_VS, GCP_STAGES, GCP_LEAN, GCP_NOLIB, GCP_IB, GCP_PSO, GCP_SPLIT, GCP_N };
+static const char *const g_gcp_name[GCP_N] = {"mesh draws off", "not a triangle list", "indirect", "fewer than three vertices or indices", "instanced", "restart or index type", "rasterizer discard or transform feedback",
     "vertex shader without a pulling entry", "tessellation or mesh stages", "no lean kernel", "no mesh library (recorded as a G row)", "index buffer outside a Metal buffer", "mesh pipeline being built", "depth split"};
 static int g_geo_why;   // the reason of the last geo_mesh_fn / geo_mesh_draw that gave the compute path
 static uint64_t g_gcp[GCP_N];
@@ -444,7 +449,9 @@ static id<MTLFunction> geo_mesh_fn(NvProg *pr, const p_draw *dw, const p_draw_id
     if (!geo_mesh_on()) { g_geo_why = GCP_OFF; return nil; }
     int prim = dw ? dw->prim : di->prim, instances = dw ? dw->instances : di->instances, count = dw ? dw->count : di->count;
     NvShader *vs = pr->sh[0];
-    int why = prim != 4 || count < 3 ? GCP_PRIM : instances > 1 ? GCP_INST : (dw ? dw->ind : di->ind) ? GCP_IND : di && (di->itype < 0 || di->itype > 2) ? GCP_INDEX :
+    // An indirect draw leaves count at zero in the recording. Its actual count is in the argument buffer.
+    int why = prim != 4 ? GCP_PRIM : (dw ? dw->ind : di->ind) ? GCP_IND : count < 3 ? GCP_SHORT : instances > 1 ? GCP_INST :
+              di && (di->itype < 0 || di->itype > 2) ? GCP_INDEX :
               S.rast_discard || S.tf_on || (!pr->sh[1] && (!R.has_rt || !R.rt.depth)) ? GCP_RAST :
               !vs || !vs->has_pull || vs->layer_out || vs->discard_fn || !vs->fn ? GCP_VS : pr->sh[3] || pr->sh[4] ? GCP_STAGES : -1;
     if (why >= 0) { g_geo_why = why; return nil; }
@@ -484,7 +491,7 @@ static id<MTLRenderPipelineState> geo_mesh_pso_for(NvProg *pr, id<MTLFunction> f
     NvShader *vs = pr->sh[0], *fs = pr->sh[1], *lean = g_geo_mesh.lean;
     pso_key k; pso_key_fill(&k, vs, fs, g_pass.cfmt, g_pass.dfmt, g_pass.sfmt, g_pass.samples, 0);
     k.border = border_need(vs, 0) || border_need(lean, 2) || border_need(fs, 1);
-    k.sparse = sbuf_sparse_need_sh(vs, 0) || sbuf_sparse_need_sh(lean, 2) || sbuf_sparse_need_sh(fs, 1);
+    k.sparse = sbuf_sparse_need_sh(vs, 0) || sbuf_sparse_need_sh(lean, 2) || sbuf_sparse_need_sh(fs, 1) ? 2 : 0;
     k.pool_mark_off = ((vs && vs->rf.pool) || (lean && lean->rf.pool) || (fs && fs->rf.pool)) &&
                       !(vs && vs->rf.img_pool_rw) && !(lean && lean->rf.img_pool_rw) && !(fs && fs->rf.img_pool_rw) && pool_mark_off();
     k.sb_checked = sb_checked_need3(vs, lean, fs);
@@ -636,7 +643,7 @@ static int geo_mesh_take(id<MTL4RenderCommandEncoder> en) {
     uint32_t tris = g_geo_mesh.a.count / 3; g_mrun.groups += (tris + g_mrun.prims - 1) / g_mrun.prims; r->group_end = g_mrun.groups;
     return 1;
 }
-// The geometry stage's block of the last mesh draw (geo_mesh_encode) and the stage's non-UBO/SSBO binding generation when that draw ended (geo_mesh_draw):
+// The geometry stage's block of the last mesh draw (geo_mesh_bind) and the stage's non-UBO/SSBO binding generation after it:
 // the next mesh draw of the same lean shader with that generation unchanged patches that block (g_args_geo_only) instead of encoding it in full.
 static struct { const void *sh, *ab; size_t off; uint64_t gen; } g_gme;
 // Bind the geometry stage's arguments before draw_body()'s pass-end check so a texture upgrade in encode_args
@@ -655,7 +662,7 @@ static void geo_mesh_bind(id<MTLRenderCommandEncoder> en_) {
     int geo_patch = !g_res_check_on && g_gme.sh == (__bridge const void *)lean && g_gme.gen == g_args_ngen[2] && sblen_ok && lean->ab_buf && (__bridge const void *)lean->ab_buf == g_gme.ab && lean->ab_off == g_gme.off;
     if (!geo_patch) args_dirty(2);
     g_args_mesh = GEO_MESH_GS_SLOT; g_args_geo_only = geo_patch; encode_args(en, lean, 2, 0); g_args_geo_only = 0; g_args_mesh = 0; args_dirty(2);
-    if ((id)g_enc == (id)en) { g_gme.sh = (__bridge const void *)lean; g_gme.ab = (__bridge const void *)lean->ab_buf; g_gme.off = lean->ab_off; g_gme.gen = 0; }
+    if ((id)g_enc == (id)en) { g_gme.sh = (__bridge const void *)lean; g_gme.ab = (__bridge const void *)lean->ab_buf; g_gme.off = lean->ab_off; g_gme.gen = g_args_ngen[2]; }
     memcpy(g_geo_bind, save, sizeof save);
 }
 // The draw itself (draw_body() calls it with its pipeline, vertex/geometry/fragment arguments and pulling layout bound)
@@ -806,7 +813,7 @@ static id<MTLRenderPipelineState> mtk_pso(NvProg *raster) {
     pso_key k; pso_key_fill(&k, ms, fs, g_pass.cfmt, g_pass.dfmt, g_pass.sfmt, g_pass.samples, 0);
     k.border |= border_need(ts, 3);
     if (ts && ts->rf.pool && pool_mark_off()) k.pool_mark_off = 1;
-    k.sparse |= sbuf_sparse_need_sh(ts, 3);
+    if (sbuf_sparse_need_sh(ts, 3)) k.sparse = 2;
     k.sb_checked = sb_checked_need3(ts, ms, fs);
     memset(k.attr, 0, sizeof k.attr); memset(k.attr_hi, 0, sizeof k.attr_hi); memset(k.stream, 0, sizeof k.stream);
     mtk_bind_key(&k, ts, ms, fs);
@@ -1003,10 +1010,11 @@ static int geo_mesh_draw(__unsafe_unretained NvProg *pr, const p_draw *dw, const
     g_geo_omit_colors = geo_color_omit();
     draw(&synthetic, NULL);
     g_geo_omit_colors = 0;
-    // The draw bound the geometry stage's arguments in the vertex table and the vertex stage's for its raster program: those stages encode again. The fragment stage's block is the one
-    // the raster program's fragment shader had, from the same bindings, so it stays: re-encoded at every mesh draw, it moved in the frame arena and its address split every run (geo_mesh_ft_change)
-    { uint64_t f = g_args_gen[1], fn1 = g_args_ngen[1]; g_geo_program = nil; g_geo_mesh.on = 0; args_dirty_all(); if (!g_geo_mesh.miss) { g_args_gen[1] = f; g_args_ngen[1] = fn1; g_gme.gen = g_args_ngen[2]; } }   // the fragment bindings' generation, as the draw wrote its block
-    if (g_geo_mesh.miss) { g_geo_mesh_wait++; g_geo_why = GCP_PSO; return 0; }
+    // Stages 0 and 1 encoded normally into their own argument-table slots, and geo_mesh_bind() already dirtied stage 2
+    // after encoding the lean kernel with temporary g_geo_bind/g_args_mesh state: leave all other stage generations intact
+    // so vertex/fragment argument blocks (including push constants) stay reusable across mesh draws and runs.
+    g_geo_program = nil; g_geo_mesh.on = 0;
+    if (g_geo_mesh.miss) { g_gme.gen = 0; g_geo_mesh_wait++; g_geo_why = GCP_PSO; return 0; }
     // the kernel's storage writes, noted as its arguments were encoded (always: geo_mesh_encode), so a drain's list of later writes holds them (g_wr_tracked, drw_valid)
     swrite_note(pr); udc_note_draw(pr, 0); g_wr_epoch++; g_wr_tracked++; g_mdx_epoch++;
     if (!g_geo_mesh_n++) MLOG("geometry mesh: first mesh draw, vertex %s kernel %s, %u triangles", pr->sh[0]->key, g_geo_mesh.lean->key, g_geo_mesh.a.count / 3);
@@ -1339,10 +1347,14 @@ static int geo_prep_gpu(NvProg *pr, NvShader *vs, NvShader *gs, NvShader *reader
     return 1;
 }
 // Its geometry kernel and compaction, with the threadgroup counts the GPU wrote, in an open compute encoder after its capture
-static void geo_gs_gpu(id<MTL4ComputeCommandEncoder> ce, const geo_job *j, id<MTLComputePipelineState> __strong *pack) {
+// (the helper encoder, g_side_enc; opened here when it is closed)
+static void geo_gs_gpu(const geo_job *j, id<MTLComputePipelineState> __strong *pack) {
+    id<MTL4ComputeCommandEncoder> ce;
     g_draw_binst = j->first_instance;
     g_geo_bind[0] = j->input; g_geo_bind[1] = j->output; g_geo_bind[2] = j->raw; g_geo_bind[3] = j->info; g_geo_bind[4] = j->map;
-    args_dirty_all(); encode_args(ce, j->gs, 2, 0);
+    ub_padded_prepare_sh(j->gs, 2, 1);
+    for (int tries = 0;; tries++) { ce = g_side_enc ?: side_compute(); args_dirty_all(); encode_args(ce, j->gs, 2, 0); if (!side_lost(tries)) break; }
+    if (!g_side_enc) return;
     id<MTLComputePipelineState> gps = geo_pso_for(j->gs, "geometry compute", 32, 0); if (!gps) return;
     enc_c_pso(ce, gps);
     enc_c_dispatch_indirect(ce, j->gs_dispatch, MTLSizeMake(32, 1, 1));
@@ -1355,17 +1367,24 @@ static void geo_gs_gpu(id<MTL4ComputeCommandEncoder> ce, const geo_job *j, id<MT
         else enc_c_dispatch_indirect(ce, j->pack_dispatch, MTLSizeMake(64, 1, 1));
     }
 }
-static void geo_capture_one(id<MTL4RenderCommandEncoder> re, const geo_job *j) {
+static void geo_capture_one(const geo_job *j) {   // in the helper pass (g_side_enc), opened here when it is closed
     if (!j->capture_words) return;
     g_draw_binst = j->first_instance;
     memset(g_vbuf_need, 0, sizeof g_vbuf_need);   // a later draw's bounds do not apply here (geo_prepare)
-    enc_r_pso(re, j->capture);
+    ub_padded_prepare_sh(j->vs, 0, 1);
+    id<MTL4RenderCommandEncoder> re;
+    g_sb_flip = 0;
+  for (int tries = 0;; tries++) {
+    re = g_side_enc ?: side_render(); enc_r_pso(re, j->capture);
     {   // the capture shares its encoder with the job's other stages, which read what it writes: it is not skipped alone, and the stream's slot keeps an earlier buffer
         int bad = bind_vbufs(re, &j->vs->rf, NULL, NULL);
         if (bad >= 0) RED_ONCE(160, "vertex stream %d's buffer %#llx is in no memory pool; a geometry capture reads the buffer bound before", bad, (unsigned long long)S.vbuf[bad].address);
     }
     vconv_bind(re, j->vs, 1, &j->vertex_range, NULL);
-    g_sb_flip = 0; args_dirty_all(); encode_args(re, j->vs, 0, 1);
+    args_dirty_all(); encode_args(re, j->vs, 0, 1);
+    if (!side_lost(tries)) break;
+  }
+    if (!g_side_enc) return;
     if (__builtin_expect(g_sb_flip, 0)) { g_sb_flip = 0; id<MTLRenderPipelineState> rps = geo_capture_pso(j->vs); if (rps) enc_r_pso(re, rps); }
     enc_r_vbuf(re, 13, j->capture_info);
     if (j->nruns) for (size_t r = 0; r < j->nruns; r++) {
@@ -1375,10 +1394,13 @@ static void geo_capture_one(id<MTL4RenderCommandEncoder> re, const geo_job *j) {
     else if (j->has_di) enc_r_draw_indexed(re, MTLPrimitiveTypePoint, j->unique_count, MTLIndexTypeUInt32, j->capture_ix, j->nu * 4, j->di.instances, j->di.base_vertex, j->first_instance);
     else enc_r_draw_instanced(re, MTLPrimitiveTypePoint, j->dw.first, j->dw.count, j->dw.instances, j->first_instance);
 }
-static void geo_gs_one(id<MTL4ComputeCommandEncoder> ce, const geo_job *j) {
+static void geo_gs_one(const geo_job *j) {   // in the helper encoder, as geo_gs_gpu
+    id<MTL4ComputeCommandEncoder> ce;
     g_draw_binst = j->first_instance;
     g_geo_bind[0] = j->input; g_geo_bind[1] = j->output; g_geo_bind[2] = j->raw; g_geo_bind[3] = j->info; g_geo_bind[4] = j->compact_map ? j->compact_map : j->map;
-    args_dirty_all(); encode_args(ce, j->gs, 2, 0);
+    ub_padded_prepare_sh(j->gs, 2, 1);
+    for (int tries = 0;; tries++) { ce = g_side_enc ?: side_compute(); args_dirty_all(); encode_args(ce, j->gs, 2, 0); if (!side_lost(tries)) break; }
+    if (!g_side_enc) return;
     id<MTLComputePipelineState> gps = geo_pso_for(j->gs, "geometry compute", 32, 0); if (!gps) return;
     enc_c_pso(ce, gps);
     enc_c_dispatch(ce, MTLSizeMake((j->np + 31) / 32, j->dw.instances, j->gs->geo_invocations), MTLSizeMake(32, 1, 1));
@@ -1425,7 +1447,7 @@ static int geo_run_passes(uint32_t op, const void *a) {
     if (op == OP_SIGNAL_EVENT) return 1;
     return state_op(op, a);
 }
-static int geo_run_walk(id<MTL4RenderCommandEncoder> re) {
+static int geo_run_walk(void) {
     int n = 1;
     if (!geo_hoist_on() || S.tf_on || g_geo_split_depth || !g_exec_next || g_ret_n > 8) return n;
     typeof(S) s0 = S; typeof(R) r0 = R; int pd = g_pso_dirty, dd = g_dss_dirty;
@@ -1454,7 +1476,7 @@ static int geo_run_walk(id<MTL4RenderCommandEncoder> re) {
         if (geo_run_conflict(&run, &g_geo_run[n].access)) { g_geo_dependency_splits++; break; }
         geo_run_note(&run, &g_geo_run[n].access);
         g_geo_run[n].op = p;
-        geo_capture_one(re, &g_geo_run[n]);
+        geo_capture_one(&g_geo_run[n]);
         n++;
     }
     S = s0; R = r0; g_pso_dirty = pd; g_dss_dirty = dd; state_restore_caches(); prog_resolve();
@@ -1690,9 +1712,12 @@ static int geo_draw_gpu(NvProg *pr, const p_draw *dw0, const p_draw_idx *di0, ui
         enc_c_dispatch(ce0, MTLSizeMake(1, 1, 1), MTLSizeMake(tn, 1, 1));
     }
     enc_c_end(ce0);
+    ub_padded_prepare_sh(vs, 0, 1);
 
-    MTL4RenderPassDescriptor *rd = [MTL4RenderPassDescriptor new]; rd.renderTargetWidth = rd.renderTargetHeight = rd.defaultRasterSampleCount = 1;
-    id<MTL4RenderCommandEncoder> re = enc_r_begin(rd);
+    id<MTL4RenderCommandEncoder> re;
+    g_sb_flip = 0;
+  for (int tries = 0;; tries++) {
+    re = side_render();
     g_draw_binst = j.first_instance;
     memset(g_vbuf_need, 0, sizeof g_vbuf_need);
     enc_r_pso(re, capture);
@@ -1700,15 +1725,18 @@ static int geo_draw_gpu(NvProg *pr, const p_draw *dw0, const p_draw_idx *di0, ui
         int bad = bind_vbufs(re, &vs->rf, NULL, NULL);
         if (bad >= 0) RED_ONCE(160, "vertex stream %d's buffer %#llx is in no memory pool; a geometry capture reads the buffer bound before", bad, (unsigned long long)S.vbuf[bad].address);
     }
-    g_sb_flip = 0; args_dirty_all(); encode_args(re, vs, 0, 1);
+    args_dirty_all(); encode_args(re, vs, 0, 1);
+    if (!side_lost(tries)) break;
+  }
+    if (!g_side_enc) return 1;
     if (__builtin_expect(g_sb_flip, 0)) { g_sb_flip = 0; id<MTLRenderPipelineState> rps = geo_capture_pso(vs); if (rps) enc_r_pso(re, rps); }
     enc_r_vbuf(re, 13, j.capture_info);
     enc_r_draw_indirect(re, MTLPrimitiveTypePoint, cap_args_gpu);
-    enc_r_end(re);
+    side_end();
 
-    id<MTL4ComputeCommandEncoder> ce1 = enc_c_begin();
-    geo_gs_gpu(ce1, &j, pack);
-    enc_c_end(ce1);
+    side_compute();
+    geo_gs_gpu(&j, pack);
+    side_end();
 
     args_dirty_all(); g_enc_pso = nil; g_enc_dss = nil; g_ed.ok = 0;
     geo_raster(&j, 1);
@@ -1733,13 +1761,11 @@ static __attribute__((noinline)) void geo_draw_compute(__unsafe_unretained NvPro
         if (g_nlc) lc_resolve_stage(j0->gs, 2);
     }
     id<MTLComputePipelineState> __strong *pack = geo_pack_psos(); if (!pack) return;
-    enc_close_blit();
-    MTL4RenderPassDescriptor *rd = [MTL4RenderPassDescriptor new]; rd.renderTargetWidth = rd.renderTargetHeight = rd.defaultRasterSampleCount = 1;
-    id<MTL4RenderCommandEncoder> re = enc_r_begin(rd);
-    geo_capture_one(re, j0);
-    int n = g_geo_nrun = geo_run_walk(re);
+    side_render();
+    geo_capture_one(j0);
+    int n = g_geo_nrun = geo_run_walk();
     if (n > 1) { g_geo_hoisted += n - 1; g_geo_hoist_runs++; }
-    enc_r_end(re);
+    side_end();
     typeof(S) s0 = S; typeof(R) r0 = R; int pd = g_pso_dirty, dd = g_dss_dirty;
     op_cursor cur = {.p = g_exec_next, .ret_n = g_ret_n};
     if (n > 1) memcpy(cur.ret, g_ret, sizeof(*g_ret) * (size_t)g_ret_n);
@@ -1750,15 +1776,14 @@ static __attribute__((noinline)) void geo_draw_compute(__unsafe_unretained NvPro
             const uint8_t *p; op_hdr h; const void *a;
             while (op_next(&cur, &p, &h, &a) && p != g_geo_run[i].op) state_op(h.op, a);
         }
-        if (!ce) ce = enc_c_begin();
-        geo_gs_one(ce, &g_geo_run[i]);
+        geo_gs_one(&g_geo_run[i]); ce = g_side_enc;
         packs += g_geo_run[i].emits != 0 && !g_geo_run[i].direct_count;
     }
     if (n > 1) { S = s0; R = r0; g_pso_dirty = pd; g_dss_dirty = dd; state_restore_caches(); prog_resolve(); }
     int small = 0;
     for (int i = 0; i < n; i++) if (g_geo_run[i].emits && !g_geo_run[i].direct_count && g_geo_run[i].groups <= 1024) small++;
     if (small) {
-        if (!ce) ce = enc_c_begin();
+        if (!ce) ce = side_compute();
         else [ce barrierAfterEncoderStages:MTLStageDispatch beforeEncoderStages:MTLStageDispatch visibilityOptions:MTL4VisibilityOptionDevice];
         enc_c_pso(ce, pack[3]);
         for (int i = 0; i < n; i++) if (g_geo_run[i].emits && !g_geo_run[i].direct_count && g_geo_run[i].groups <= 1024) {
@@ -1766,7 +1791,7 @@ static __attribute__((noinline)) void geo_draw_compute(__unsafe_unretained NvPro
         }
     }
     if (packs > small) for (int stage = 0; stage < 3; stage++) {
-        if (!ce) ce = enc_c_begin();
+        if (!ce) ce = side_compute();
         else [ce barrierAfterEncoderStages:MTLStageDispatch beforeEncoderStages:MTLStageDispatch visibilityOptions:MTL4VisibilityOptionDevice];
         enc_c_pso(ce, pack[stage]);
         for (int i = 0; i < n; i++) if (g_geo_run[i].emits && !g_geo_run[i].direct_count && g_geo_run[i].groups > 1024) {
@@ -1776,12 +1801,12 @@ static __attribute__((noinline)) void geo_draw_compute(__unsafe_unretained NvPro
         }
     }
     for (int i = 0; i < n; i++) if (g_geo_run[i].lean && !g_geo_run[i].direct_count) {
-        if (!ce) ce = enc_c_begin();
+        if (!ce) ce = side_compute();
         else [ce barrierAfterEncoderStages:MTLStageDispatch beforeEncoderStages:MTLStageDispatch visibilityOptions:MTL4VisibilityOptionDevice];
         enc_c_pso(ce, g_geo_lean_k[1]); enc_c_args(ce, g_geo_run[i].lean_job, 0);
         enc_c_dispatch(ce, MTLSizeMake((g_geo_run[i].packed_size / 4 + 63) / 64, 1, 1), MTLSizeMake(64, 1, 1));
     }
-    if (ce) enc_c_end(ce);
+    side_end();
     args_dirty_all(); g_enc_pso = nil; g_enc_dss = nil; g_ed.ok = 0;
     geo_raster(j0, n == 1);
 }

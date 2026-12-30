@@ -11,7 +11,7 @@
 
 enum { NVN_RB_CBUF = 1, NVN_RB_SAMP, NVN_RB_TEX, NVN_RB_IMG, NVN_RB_TBUF,
        NVN_RB_SBUFP, NVN_RB_SUPPORT, NVN_RB_C1, NVN_RB_DRV0, NVN_RB_DRV2, NVN_RB_SAMPT, NVN_RB_UBOP, NVN_RB_TEXU, NVN_RB_SAMPU, NVN_RB_SAMPI, NVN_RB_SBUFU, NVN_RB_TEXD, NVN_RB_SAMPD, NVN_RB_TEXA, NVN_RB_SAMPA, NVN_RB_GEOMETRY, NVN_RB_TEXP, NVN_RB_SAMPP, NVN_RB_TEXH, NVN_RB_SAMPH, NVN_RB_BORDER, NVN_RB_PUSH, NVN_RB_GMEM, NVN_RB_GMEML, NVN_RB_IMGU, NVN_RB_TBUFU, NVN_RB_CBSIZE, NVN_RB_SBUFQ, NVN_RB_TBIAS, NVN_RB_SBLEN,
-       NVN_RB_RT_SCENE, NVN_RB_RT_PARAMETERS, NVN_RB_RT_ERRORS, NVN_RB_RT_INSTANCE_SBT, NVN_RB_RT_BANK0, NVN_RB_RT_BANK3, NVN_RB_IMGP, NVN_RB_TEXQUERY, NVN_RB_IMGQ, NVN_RB_AS, NVN_RB_TEXMETA,
+       NVN_RB_RT_SCENE, NVN_RB_RT_PARAMETERS, NVN_RB_RT_ERRORS, NVN_RB_RT_INSTANCE_SBT, NVN_RB_RT_BANK0, NVN_RB_RT_BANK3, NVN_RB_RT_VFT, NVN_RB_IMGP, NVN_RB_TEXQUERY, NVN_RB_IMGQ, NVN_RB_AS, NVN_RB_TEXMETA,
        NVN_RB_END };   // one past the last kind: dm/gfx/tests/t_binding_lists.m stops building when a kind is added, until the per-draw binding lists (sh_lists_make) decide on it
 // IMGP: the image pool as one array indexed by the handle's image ID, for an image handle traced to no slot (dmsh_reflect.py pool_arrays, nvn_mtl.m img_pool_gpu)
 // IMGU / TBUFU: an image / a buffer texture whose handle the game keeps in uniform slot reg at byte off, as TEXU (Unreal Engine 5.4 on the Switch 2 keeps every image in c[3]). Read at encode time
@@ -35,6 +35,21 @@ enum { NVN_CT_FLOAT = 0, NVN_CT_UINT, NVN_CT_INT };                             
 #define NVN_REFL_MAXB UINT8_MAX
 #define NVN_REFL_MAXV 32
 
+enum { NVN_PE_CONST = 1, NVN_PE_ATTR, NVN_PE_UBO, NVN_PE_NEG, NVN_PE_ADD, NVN_PE_SUB, NVN_PE_MUL, NVN_PE_FMA };
+enum { NVN_PE_MAX_OPS = 16 };
+typedef struct {
+    uint8_t op;       // NVN_PE_*
+    uint8_t reg;      // ATTR: component 0..3; UBO: vertex uniform slot 0..15
+    uint16_t off;     // UBO: byte offset (multiple of 4)
+    float val;        // CONST: literal float
+} nvn_pe_op;
+typedef struct {
+    uint8_t attr;     // NVN vertex attribute number (0..15)
+    uint8_t z_remap;  // 1 if main0 applies fma(z, 0.5, w * 0.5) (skipped when vs->depth_zero)
+    uint8_t nops[4];  // RPN op count for x, y, z, w (1..NVN_PE_MAX_OPS)
+    nvn_pe_op ops[4][NVN_PE_MAX_OPS];
+} nvn_pos_expr;
+
 typedef struct {
     uint8_t kind, rw;        // rw: storage buffer access is read_write / write / device
     uint8_t dtt, dpf;        // Dummy texture when the texture slot is unbound: MTLTextureType value, pixel class
@@ -55,6 +70,7 @@ typedef struct {
     uint8_t img_rd;          // IMG / IMGU / IMGP: 1 when the shader reads as well as writes the image (access::read_write)
     uint8_t ptex;            // SAMP / SAMPU / SAMPI (including border twins): the TEX / TEXU / single-element TEXA binding it samples with (SPIRV-Cross names the pair <texture> and <texture>Smplr) + 1; 0 = not known. SAMPT takes the texture of its own slot
 } nvn_rbind;
+
 typedef struct {
     int nb, abi, nv;         // Binding count, argument buffer slot, vertex input count
     nvn_rbind *b;            // nb bindings (allocated to b_cap by nvn_refl_from_json / NvShader init, or borrowed in tests when b_cap == 0)
@@ -87,6 +103,8 @@ typedef struct {
     uint8_t early_z, writes_depth;   // fragment: main0 carries [[early_fragment_tests]] (early_z) or writes [[depth(...)]] (writes_depth) (dmsh_reflect.py raster_facts)
     uint8_t pos_far;         // vertex: gl_Position z = w (dmsh_reflect.py far_plane): drawn with a depth bias past the far value and depth clamping (nvn_mtl.m draw)
     uint8_t fs_tri;          // vertex: static fullscreen triangle from vertex_id 0..2 (dmsh_reflect.py fullscreen_tri): bit 0 = proven, bit 1 = CCW in NDC, bit 2 = z in [0,w] for main0, bit 3 = z in [0,w] for main0_z
+    nvn_pos_expr *pos_expr;  // vertex: symbolic RPN for gl_Position from one float stage_in attribute + UBOs (dmsh_reflect.py pos_expr; NULL when unprovable)
+    uint8_t pos_expr_owned;
     // fragment: the SPH's output map (word 18, dmsh_build.py ps_omap): 4 bits per colour output, R G B A from the low bit; the GPU writes only these components of the target.
     // omap_known: recorded at packaging (libraries of an older chain have none and get no component mask)
     uint32_t omap; uint8_t omap_known;
@@ -117,6 +135,7 @@ static inline void nvn_refl_free(nvn_refl *r) {
     if (r->b_cap) { free(r->b); r->b = NULL; r->b_cap = 0; }
     if (r->bf_owned) { free(r->bf); r->bf = NULL; r->bf_owned = 0; }
     if (r->gptr_cap) { free(r->gptr); r->gptr = NULL; r->gptr_cap = 0; }
+    if (r->pos_expr_owned) { free(r->pos_expr); r->pos_expr = NULL; r->pos_expr_owned = 0; }
     free(r->c1); r->c1 = NULL;
 }
 static inline void nvn_refl_reset(nvn_refl *r) {
@@ -124,6 +143,7 @@ static inline void nvn_refl_reset(nvn_refl *r) {
     nvn_rbind *b = r->b; uint16_t b_cap = r->b_cap;
     struct nvn_refl_bf *bf = r->bf; uint8_t bf_owned = r->bf_owned;
     struct nvn_gptr *gptr = r->gptr; uint8_t gptr_cap = r->gptr_cap;
+    if (r->pos_expr_owned) free(r->pos_expr);
     free(r->c1);
     memset(r, 0, sizeof *r);
     if (b_cap && b) memset(b, 0, (size_t)b_cap * sizeof *b);

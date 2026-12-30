@@ -1275,12 +1275,22 @@ namespace Ryujinx.Graphics.Shader.Instructions
 
         private static Operand ALogicalMoveSource(EmitterContext context)
         {
-            if (context.TranslatorContext.RayTracingProgram is RayTracingProgram program &&
-                program.LogicalMoves.TryGetValue(context.CurrOp.Address, out RayTracingLogicalMove move))
+            if (context.TranslatorContext.RayTracingProgram is RayTracingProgram program)
             {
-                if (context.CurrOp.RawOpCode != move.OriginalLowWord)
-                    throw AFail(context, "logical-ID MOV template differs from metadata plan");
-                return Const(move.LogicalId);
+                if (program.LogicalMoves.TryGetValue(context.CurrOp.Address, out RayTracingLogicalMove move))
+                {
+                    if (context.CurrOp.RawOpCode != move.OriginalLowWord)
+                        throw AFail(context, "logical-ID MOV template differs from metadata plan");
+                    return Const(move.LogicalId);
+                }
+                if (program.RodataMoves.TryGetValue(context.CurrOp.Address, out RayTracingRodataMove roMove))
+                {
+                    if (context.CurrOp.RawOpCode != roMove.OriginalLowWord)
+                        throw AFail(context, "rodata MOV template differs from metadata plan");
+                    int word = program.RodataBase + roMove.TargetIndex * 2 + (roMove.IsHigh ? 1 : 0);
+                    return context.Load(StorageKind.ConstantBuffer, RayTracingResources.ParametersBinding,
+                        Const(0), Const(word / 4), Const(word & 3));
+                }
             }
             return null;
         }
@@ -1363,16 +1373,27 @@ namespace Ryujinx.Graphics.Shader.Instructions
                 int offset = (int)x.SignedField(38, 54);
                 int rd = ARd(x, uniform: true);
 
-                for (int k = 0; k < (size == 5 ? 2 : 1) && rd + k < RegisterConsts.UniformZeroIndex; k++)
+                if (rd == RegisterConsts.UniformZeroIndex)
                 {
-                    Operand value = ABindlessConstant(context, x.Bits(24, 30), Const(0), (offset & ~3) + 4 * k);
+                    return;
+                }
 
-                    if (size < 4)
-                    {
-                        value = ExtractSmallInt(context, (LsSize)size, Const((offset & 3) * 8), value);
-                    }
+                // ULDC.64 can write either half of its own handle. Read both words before overwriting URa or URa+1.
+                int ur = x.Bits(24, 30);
+                Operand low = ABindlessConstant(context, ur, Const(0), offset & ~3);
+                Operand high = size == 5 && rd + 1 < RegisterConsts.UniformZeroIndex
+                    ? ABindlessConstant(context, ur, Const(0), (offset & ~3) + 4)
+                    : null;
 
-                    context.Copy(ADestReg(rd + k, uniform: true), value);
+                if (size < 4)
+                {
+                    low = ExtractSmallInt(context, (LsSize)size, Const((offset & 3) * 8), low);
+                }
+
+                context.Copy(ADestReg(rd, uniform: true), low);
+                if (high != null)
+                {
+                    context.Copy(ADestReg(rd + 1, uniform: true), high);
                 }
 
                 return;

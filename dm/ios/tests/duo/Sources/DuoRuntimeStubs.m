@@ -55,6 +55,8 @@ void dm_touch_set(const dm_touch *touches, int count) {
     [[NSNotificationCenter defaultCenter] postNotificationName:DuoHarnessInputDidChangeNotification object:nil];
 }
 
+void dm_input_hold(int on) { (void)on; }   // hle_swkbd.c's input box: the harness has no game reading behind it
+
 void dm_pad_set(uint64_t buttons, int32_t lx, int32_t ly, int32_t rx, int32_t ry) {
     dm_pad_set_player(0, buttons, lx, ly, rx, ry);
 }
@@ -121,9 +123,11 @@ void dm_fstep_settle(void) {}
 static int g_audio_muted, g_audio_suspended;
 void dm_audio_suspend(int on) { g_audio_suspended = on; }
 int duo_harness_audio_suspended(void) { return g_audio_suspended; }
+void dm_audio_input_suspend(int on) { (void)on; }
 void dm_audio_mute_set(int on) { g_audio_muted = on ? 1 : 0; }
 int dm_audio_muted(void) { return g_audio_muted; }
 void dm_audio_reset(void) {}
+void dm_audio_input_reset(void) {}
 void dm_audio_route_changed(void) {}
 int dm_audio_route(void) { return 2; }
 void dm_movie_active(int active) { (void)active; }

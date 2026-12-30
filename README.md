@@ -36,12 +36,15 @@ These Switch 2 games have passed Mac gameplay testing. Build them from a [`.nup`
 - [Assassin's Creed Shadows](dm/games/04008150213A2000/README.md) — Animus Hub and opening Kyoto sequence tested with the Mac development build
 - [Back to the Dawn](dm/games/040055202608A000/README.md) — title, character setup and opening sequence tested with the Mac development build
 - [Bravely Default Flying Fairy HD Remaster](dm/games/0400DC401FCE6000/README.md)
+- [BRIGANDINE ABYSS](dm/games/040010002804A000/README.md) — title, Story Mode opening and first tactical hex battle tested with the Mac development build
+- [Clive Barker's Hellraiser: Revival](dm/games/04001A3028890000/README.md) — title, opening sequence and Prologue first-person gameplay tested with the Mac development build
 - [Cronos: The New Dawn](dm/games/040023502410A000/README.md) — opening sequence and third-person gameplay tested with the Mac development build
 - [Cyberpunk 2077](dm/games/0400DDB020648000/README.md)
 - [DAVE THE DIVER – Nintendo Switch 2 Edition](dm/games/040097F018538001/README.md) — title, boat and opening Blue Hole dive tested with the Mac development build
 - [DELTARUNE](dm/games/0400303021AAC000/README.md)
 - [Devil May Cry 5](dm/games/0400CA902660C000/README.md)
 - [Donkey Kong Bananza](dm/games/040074A01BF12000/README.md)
+- [Dragon’s Dogma 2: Dark Arisen](dm/games/0400BB80271AE000/README.md) — title, Character Creator, and opening Gaol gameplay tested with the Mac development build
 - [DYNASTY WARRIORS: ORIGINS](dm/games/0400617024E42000/README.md) — opening cutscene and playable village sequence tested with the Mac development build
 - [EA SPORTS FC 26](dm/games/0400C460219B2000/README.md)
 - [EA SPORTS FC 27](dm/games/0400CE0025D42000/README.md) — opening, 3D menus and Kick Off Classic Match tested with the Mac development build
@@ -59,7 +62,9 @@ These Switch 2 games have passed Mac gameplay testing. Build them from a [`.nup`
 - [HITMAN World of Assassination – Signature Edition](dm/games/04006CC0223D2000/README.md)
 - [Hogwarts Legacy](dm/games/04009570209F8000/README.md)
 - [Hollow Knight: Silksong – Nintendo Switch 2 Edition](dm/games/040013C00E930000/README.md)
+- [HOT WHEELS INFINITE RUSH](dm/games/0400DBB02626E000/README.md) — title, 3D Garage, Hot Wheels City flyover and opening driving tested with the Mac development build
 - [Hyrule Warriors: Age of Imprisonment](dm/games/04003F40232DE000/README.md)
+- [Indiana Jones and the Great Circle](dm/games/0400C11023B5A000/README.md) — title, 3D main menu, and opening Peru gameplay tested with the Mac development build
 - [Kirby Air Riders](dm/games/040077201BE50000/README.md)
 - [Kirby and the Forgotten Land – Nintendo Switch 2 Edition + Star-Crossed World](dm/games/04004D300C5AE001/README.md)
 - [Kunitsu-Gami: Path of the Goddess](dm/games/04000470212CE000/README.md)
@@ -89,6 +94,7 @@ These Switch 2 games have passed Mac gameplay testing. Build them from a [`.nup`
 - [Resident Evil 7 Biohazard Gold Edition](dm/games/0400101024F7A000/README.md)
 - [Resident Evil Requiem](dm/games/0400A58024718000/README.md)
 - [Resident Evil Village Gold Edition](dm/games/0400B78024F7E000/README.md)
+- [SHINOBI: Art of Vengeance](dm/games/04008D30269A4000/README.md) — title, opening movie and Oboro Village tested with the Mac development build
 - [SnowRunner](dm/games/0400B3E026C64000/README.md) — title, main menu and opening Michigan scene tested with the Mac development build
 - [Sonic Racing: CrossWorlds Nintendo Switch 2 Edition](dm/games/04006E001823C001/README.md) — opening, 3D hub and E-Stadium Grand Prix race tested with the Mac development build
 - [Splatoon Raiders](dm/games/0400380020056000/README.md)
@@ -109,6 +115,7 @@ These Switch 2 games have passed Mac gameplay testing. Build them from a [`.nup`
 - [The Legend of Zelda: Ocarina of Time](dm/games/0400486024DEC000/README.md)
 - [The Legend of Zelda: Tears of the Kingdom – Nintendo Switch 2 Edition](dm/games/0400F2C0115B6001/README.md)
 - [The Witcher 3: Wild Hunt – Nintendo Switch 2 Edition](dm/games/040012F028BC2000/README.md)
+- [TRUXTON EXTREME](dm/games/0400E5502720C000/README.md) — opening movies, tutorial, title screen and Stage 1 combat tested with the Mac development build
 - [Wo Long Fallen Dynasty Complete Edition](dm/games/04009360204A8000/README.md) — opening movies, character creation and Village of Calamity tested with the Mac development build
 - [Xenoblade Chronicles: Definitive Edition – Nintendo Switch 2 Edition](dm/games/0400FF500E34A001/README.md)
 - [Xenoblade Chronicles 2 – Nintendo Switch 2 Edition](dm/games/0400E95004038001/README.md)
@@ -199,7 +206,7 @@ Controls, saves and settings: [Playing](docs/playing.md).
 
 Build a Switch 2 game from one [NUP](https://github.com/a55uka/nup) container (a `.nup` file) or a dump folder. Both inputs work without `prod.keys`. If the game has no profile in this project, the script surveys it and creates a provisional profile. The resulting build may fail to boot. See [Port another game](docs/development.md#port-another-game).
 
-**From a `.nup` file**, which holds the base game, its updates and DLC in one file. Give the file, or a folder that holds it:
+**From a `.nup` file**, which holds the base game, its updates and DLC. Give the file, or a folder that holds it:
 
 ```
 python3 scripts/build_ipa_from_nsp.py ~/Games/DonkeyKongBananza.nup --platform mac-app
@@ -209,7 +216,9 @@ python3 scripts/build_ipa_from_nsp.py ~/Games/DonkeyKongBananza.nup --platform m
 
 A Nintendo Switch 2 Edition of a Switch 1 game can hold both of its programs in one NUP: the Switch 1 program with the game data, and the Switch 2 program, which reads that data from the Switch 1 program and its Switch 2 files from the upgrade add-on. The script packs the Switch 2 program, with the Switch 1 program's game files beside its own and the add-on as DLC; `--program 0` packs the Switch 1 program instead.
 
-A NUP without the base game can have an empty base record or omit the base record entirely. With no base record, every update must be marked `standalone_update`. In either case, the script reports that it is using the selected update as the whole game. That update needs a complete ExeFS and RomFS. If files are missing, pack a NUP with the base game. The script selects the newest update by default. Use `--package v<N>` to select another update. `v0` requires a base game. For a NUP without embedded DLC, pass `--aoc-dir <folder>` with numbered DLC RomFS images (`1.img`, `2.img`, …) ([Separate DLC for a NUP](docs/reference/packing.md#separate-dlc-for-a-nup)).
+The base game, its updates and its DLC can also be separate `.nup` files: put them in one folder, with no other game's, and give the folder. An update can hold the whole game or only the files that changed (`nupmngr diff`); for the second kind, add the base game and every update in between.
+
+A NUP without the base game can have an empty base record or omit the base record entirely. With no base record, every update must be marked `standalone_update`. In either case, the script reports that it is using the selected update as the whole game. That update needs a complete ExeFS and RomFS. If files are missing, add the NUP with the base game to the folder. The script selects the newest update by default. Use `--package v<N>` to select another update. `v0` requires a base game. For a NUP without embedded DLC, pass `--aoc-dir <folder>` with numbered DLC RomFS images (`1.img`, `2.img`, …) ([Separate DLC for a NUP](docs/reference/packing.md#separate-dlc-for-a-nup)).
 
 **From a folder of files**. The script expects this layout (`updates` and `dlc` are optional):
 

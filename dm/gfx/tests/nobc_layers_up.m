@@ -74,6 +74,34 @@ static void run(const char *name, int target, uint32_t format, unsigned w, unsig
     for (unsigned l = 0; l < levels; l++) for (unsigned a = 0; a < layers; a++) free(f->bc[l][a]);
     free(f->mem); free(f);
 }
+// A BC format and its sRGB form over one storage share one package (pkg_share_key_from, upstream 8106f7268), whose texture has the first one's stand-in format: the other reads it through a view of its own half of the
+// pair (pkg_tex_for_fmt, nobc_stored_pf). Compared with the native BC format instead, the view was never made, and an sRGB texture was read as linear (or the reverse). 3D: the decompressed stand-in
+static void twins(const char *name, int target, uint32_t first, uint32_t second, MTLPixelFormat pf1, MTLPixelFormat pf2) {
+    static uint64_t serial = 98500; g_case = name; size_t pg = (size_t)getpagesize();
+    tex_t t[2]; uint32_t f[2] = {first, second}; MTLPixelFormat pf[2] = {pf1, pf2}; pool_t pool; void *mem = NULL; size_t n = 0;
+    for (int i = 0; i < 2; i++) {
+        t[i] = (tex_t){.magic = MAGIC('T', 'E', 'X', 0), .has_layout = 1, .serial = serial++};
+        t[i].d = (nvn_texdesc){.target = target, .format = (int)f[i], .width = 128, .height = 128, .depth = target == NVN_TEXTURE_TARGET_3D ? 4 : 1, .levels = 1, .samples = 1};
+        nvn_tex_layout(&t[i].d, &t[i].L);
+    }
+    n = (t[0].L.size + pg - 1) & ~(pg - 1); if (posix_memalign(&mem, pg, n)) abort(); memset(mem, 0x11, n);
+    pool = (pool_t){.magic = MAGIC('P', 'O', 'O', 'L'), .mem = mem, .size = n, .flags = NVN_MEMORY_POOL_FLAGS_CPU_UNCACHED | NVN_MEMORY_POOL_FLAGS_GPU_CACHED};
+    mtl_pool_add(mem, n); nvn_dirty_add_range(mem, n);
+    for (int i = 0; i < 2; i++) { t[i].pool = &pool; t[i].mem = mem; }
+    for (int round = 0; round < 2; round++) {
+        const char *what = round ? "after a re-upload" : "first use";
+        if (round) { dm_guest_write_prepare(mem, n); memset(mem, 0x22, n); }
+        mtl_sub_begin();
+        for (int j = 0; j < 2; j++) { int i = round ? 1 - j : j;   // the second round's re-upload is asked for by the other texture
+            id<MTLTexture> mt = tex_mtl(&t[i]);
+            CHECK(mt && mt.pixelFormat == pf[i], "%s: format %#x resolves to Metal format %lu, expected %lu", what, f[i], (unsigned long)mt.pixelFormat, (unsigned long)pf[i]);
+        }
+        CHECK(mtl_wait(mtl_sub_commit(), 5000000000ull) && !mtl_last_commit_error(), "%s: the submission completes", what);
+        CHECK([tex_get(t[0].serial) isKindOfClass:[NvPkg class]] && tex_get(t[0].serial) == tex_get(t[1].serial), "%s: the pair shares one package", what);
+    }
+    for (int i = 0; i < 2; i++) mtl_tex_release(&t[i]);
+    mtl_drain(); mtl_alias_drop_pool(&pool); nvn_dirty_remove_range(mem); mtl_pool_del(mem); mtl_drain(); free(mem);
+}
 int main(void) { @autoreleasepool {
     setenv("DM_TEST_NO_BC", "1", 1);
     mtl_init();
@@ -86,6 +114,11 @@ int main(void) { @autoreleasepool {
     run("BC3 cube", NVN_TEXTURE_TARGET_CUBEMAP, 0x44, 256, 256, 6, 5);
     run("BC4 array", NVN_TEXTURE_TARGET_2D_ARRAY, 0x49, 256, 256, 6, 5);
     run("BC5 cube", NVN_TEXTURE_TARGET_CUBEMAP, 0x4b, 256, 256, 6, 5);
+    twins("BC1 pair", NVN_TEXTURE_TARGET_2D, 0x42, 0x46, MTLPixelFormatASTC_4x4_LDR, MTLPixelFormatASTC_4x4_sRGB);
+    twins("BC1 pair, sRGB first", NVN_TEXTURE_TARGET_2D, 0x46, 0x42, MTLPixelFormatASTC_4x4_sRGB, MTLPixelFormatASTC_4x4_LDR);
+    twins("BC3 pair", NVN_TEXTURE_TARGET_2D, 0x44, 0x48, MTLPixelFormatASTC_4x4_LDR, MTLPixelFormatASTC_4x4_sRGB);
+    twins("BC7 pair", NVN_TEXTURE_TARGET_2D, 0x4d, 0x4e, MTLPixelFormatASTC_4x4_LDR, MTLPixelFormatASTC_4x4_sRGB);
+    twins("BC1 pair, 3D (decompressed)", NVN_TEXTURE_TARGET_3D, 0x42, 0x46, MTLPixelFormatRGBA8Unorm, MTLPixelFormatRGBA8Unorm_sRGB);
     printf("nobc_layers_up: %d checks, %d failed\n", checks, failed);
     return failed != 0;
 } }

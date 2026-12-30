@@ -913,7 +913,7 @@ def glslc_section(d, h, size):
     output), u32 type (0 = GPU code)}; a GPU code header adds +0x30 control offset, +0x34 code offset (both from the section's data), +0x38 code length, +0x3c control length.
     → [(control, code)] of each GPU code section, or None"""
     _, n, first, stride = glslc_layout(d, h); secs = []
-    if not 0 < n <= 16 or h + first + stride * n > len(d): return None
+    if not 0 < n <= 1024 or h + first + stride * n > len(d): return None
     for i in range(n):
         s = h + first + stride * i
         ssz, soff, typ = struct.unpack_from('<3I', d, s)
@@ -925,10 +925,15 @@ def glslc_section(d, h, size):
 
 def glslc_program(d, h, size, label):
     """A GLSLC output of several stages, compiled together as one program (Baba Is You: each of the 120 outputs in Assets.dat holds a pixel and a vertex shader, then a reflection section): every
-    GPU code section by the section headers. Its stages pair with each other (var_pairs), not as single-stage programs (separable_pairs). [] when a section fails the triple check or two share a stage"""
+    GPU code section by the section headers. Its stages pair with each other (var_pairs), not as single-stage programs (separable_pairs). An NVN2 raytracing pipeline output (Indiana Jones and the
+    Great Circle's renderprogdxrpipeline) packs many independent rt shader modules into one GLSLC output, each returned separately without a #var suffix. [] when a section fails the triple check or
+    non-rt stages share a stage"""
     secs = glslc_section(d, h, size) or []
     sts = [glslc_stage(ctl, code) for ctl, code in secs]
-    if len(secs) < 2 or len(set(sts)) < len(sts) or any(not st or check(label, st, ctl, code) for st, (ctl, code) in zip(sts, secs)): return []
+    if len(secs) < 2 or any(not st or check(label, st, ctl, code) for st, (ctl, code) in zip(sts, secs)): return []
+    if all(st == 'rt' for st in sts):
+        return [(f'{label}#GLSLC@{h:#x}#rt{i}', 'rt', ctl, code) for i, (ctl, code) in enumerate(secs)]
+    if len(set(sts)) < len(sts): return []
     return [(f'{label}#GLSLC@{h:#x}#var', st, ctl, code) for st, (ctl, code) in zip(sts, secs)]
 
 GLSLC_MAGIC = b'\x91\x68\x86\x19'
@@ -4970,7 +4975,8 @@ def idcl_shaders(path, rel, entries):
                 data = oodle(data, size)
             if len(data) != size:
                 red(f'{label}: IDCL shader payload length does not match its directory')
-            found.extend(glslc_shaders(data, label))
+            if GLSLC_MAGIC in data:
+                found.extend(glslc_shaders(data, label))
     return found
 
 
@@ -6681,10 +6687,20 @@ def scan_blob(d, label, out, depth=0, left=None, hits=None):
         if hits.offsets[SUMO_NX] or hits.offsets[NVNSH]: out.extend(sumo_shaders(d, label, sumo_offsets=hits.offsets[SUMO_NX], nvnsh_offsets=hits.offsets[NVNSH]))
         if hits.has_ctl and hits.nxsh: out.extend(nxsh_embedded(d, label, offsets=hits.nxsh))
 
+MODS_SOURCE = '/mods/'
+
+
+def _source_tier(where):
+    if where.startswith('/glslc_play/'): return 3
+    if where.startswith(MODS_SOURCE): return 2
+    if where.startswith(('/aoc/', '/program/')): return 1
+    return 0
+
+
 def merge_keys(results, registered: dict[tuple[str, str], str] | None = None):
     """Merge checked copies, keeping a verified registered source when available.
 
-    The game's copy takes precedence over DLC, and play captures cannot take an existing key.
+    The game's copy takes precedence over DLC, DLC over RomFS mods, and play captures cannot take an existing key.
     Otherwise keep the first copy unless the registered key, stage and source occur in the scan.
     """
     keys, preferred, pairs = {}, {}, set()
@@ -6696,15 +6712,15 @@ def merge_keys(results, registered: dict[tuple[str, str], str] | None = None):
                 continue
             old = keys[key]
             if not same_shader(old[2:4], v[2:4]): red(f'key {key} is the same but the control section or code area differs ({v[0]} / {old[0]})')
-            if old[0].startswith(('/aoc/', '/program/')) and not v[0].startswith(('/aoc/', '/program/', '/glslc_play/')):
+            if _source_tier(v[0]) < _source_tier(old[0]):
                 keys[key] = v
             elif registered and v[0] != old[0] and registered.get((key, STAGE_NAME[v[1]])) == v[0]:
                 preferred.setdefault(key, v)
     # Choose after checking all copies and resolving ownership, so a preferred
-    # occurrence cannot mask a conflicting copy or override game/DLC precedence.
+    # occurrence cannot mask a conflicting copy or override game/DLC/mod precedence.
     for key, v in preferred.items():
         old = keys[key]
-        if v[1] == old[1] and not v[0].startswith('/glslc_play/') and v[0].startswith('/aoc/') == old[0].startswith('/aoc/'):
+        if v[1] == old[1] and not v[0].startswith('/glslc_play/') and _source_tier(v[0]) == _source_tier(old[0]) and v[0].startswith('/aoc/') == old[0].startswith('/aoc/'):
             keys[key] = v
     per_src = collections.Counter(group(shader[0]) for shader in keys.values())
     return keys, pairs, per_src
@@ -7041,6 +7057,69 @@ def glslc_module(exefs):   # a module of the profile's that defines glslcCompile
         p = os.path.join(exefs, m)
         if m != 'main' and os.path.exists(p) and any(s == 'glslcCompile' and defined for s, defined, _ in nso_syms.dynsyms(nso_image(p))): return m
     return None
+
+def _read_exact_pipe(stream, n):
+    buf = bytearray()
+    while len(buf) < n:
+        chunk = stream.read(n - len(buf))
+        if not chunk: return None
+        buf.extend(chunk)
+    return bytes(buf)
+
+def dxlib_glsl_shaders(img, label):
+    """Extract DxLib LZ-compressed GLSL sources from main and compile them offline through the game's own GLSLC module (DM_GLSLC_SERVE)."""
+    import dxlib_shaders
+    sources = dxlib_shaders.dxlib_glsl_sources(img)
+    if not sources:
+        return []
+    host, mods = os.environ.get('DM_OODLE_HOST'), os.environ.get('DM_OODLE_MODULES')
+    if not host or not mods:
+        red(f'{label}: main holds {len(sources)} DxLib compressed GLSL shaders: set DM_OODLE_HOST and DM_OODLE_MODULES to compile them with DM_GLSLC_SERVE')
+    workers = max(1, min(int(os.environ.get('J', '8')), 8, len(sources)))
+    slices = [sources[i::workers] for i in range(workers)]
+    env = dict(os.environ, DM_GLSLC_SERVE='1')
+    def run_slice(batch):
+        import tempfile
+        err = tempfile.TemporaryFile()
+        p = subprocess.Popen([host, mods], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=err, env=env)
+        assert p.stdin is not None and p.stdout is not None
+        out = []
+        failed = None
+        try:
+            for src_label, stage, src in batch:
+                p.stdin.write(struct.pack('<II', stage, len(src)))
+                p.stdin.write(src)
+                p.stdin.flush()
+                hdr = _read_exact_pipe(p.stdout, 4)
+                if hdr is None:
+                    failed = f'DM_GLSLC_SERVE exited while compiling {label}#{src_label}'
+                    break
+                olen, = struct.unpack('<I', hdr)
+                if not olen:
+                    failed = f'DM_GLSLC_SERVE failed to compile {label}#{src_label} (stage {stage})'
+                    break
+                data = _read_exact_pipe(p.stdout, olen)
+                if data is None:
+                    failed = f'DM_GLSLC_SERVE truncated output for {label}#{src_label}'
+                    break
+                out.extend(glslc_shaders(data, f'{label}#{src_label}', need=True, offsets=(0,)))
+        finally:
+            _oodle_close(p)
+            err.seek(0)
+            err_text = err.read().decode('utf-8', 'replace')
+            err.close()
+        if failed:
+            tail = '\n'.join(err_text.splitlines()[-12:])
+            red(f'{failed}\n{tail}' if tail else failed)
+        return out
+    found = []
+    if workers == 1:
+        found.extend(run_slice(slices[0]))
+    else:
+        with cf.ThreadPoolExecutor(max_workers=workers) as ex:
+            for chunk in ex.map(run_slice, slices):
+                found.extend(chunk)
+    return found
 
 def ue_shaders(d, label):
     """An Unreal Engine shader code archive with every shader decoded (Octopath Traveler 0: the two .ushaderbytecode files of its pak, whose shaders are Oodle-compressed; the NSP script decodes them
@@ -7826,7 +7905,7 @@ def scan_file_in(args):
             with mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ) as data:
                 found = ycd_shaders(data, '/' + rel)
             return rel, uniq_keys(found), set(), {}
-        if head[:8] == iga.MAGIC:
+        if head[:8] in iga.MAGICS:
             found = []
             for name, data in iga.shader_members(f, '/' + rel):
                 found.extend(glslc_shaders(data, f'/{rel}/{name}'))
@@ -8960,9 +9039,9 @@ def plan_jobs(files, heads, romfs_v, main_v):
     liquid = [(p, r, (LIQUID_ARC, n)) for p, r in files if heads[p][:3] == LIQUID_ARC and (n := liquid_index(p)) is not None]
     liquid_files = {p[:-4] + ext for p, _, _ in liquid for ext in ('.idx', '.str', '.dat')}
     vc_work, vc_stores = vc_jobs(files, heads)
-    idcl_files = [(p, r) for p, r in files if heads[p] == idcl.MAGIC]
+    idcl_files = [(p, r) for p, r in files if heads[p] in idcl.MAGICS]
     res_jobs, res_archives = idtech_res_jobs(files, heads)
-    files = [(p, r) for p, r in files if p not in vc_stores and p not in liquid_files and p not in res_archives and heads[p] != idcl.MAGIC]
+    files = [(p, r) for p, r in files if p not in vc_stores and p not in liquid_files and p not in res_archives and heads[p] not in idcl.MAGICS]
     def starting(*magics): return [(p, r) for p, r in files if heads[p][:4] in magics]
 
     big = liquid + res_jobs + [j for p, r in files for j in (linkdata_jobs(p, r) or [])]   # Three Houses' 6.9 GB DATA1.bin: one job per range of entries, not one read of the whole file
@@ -9063,6 +9142,112 @@ def source_files(romfs, tag=''):
                   for dp, _, fs in os.walk(romfs) for f in fs)
 
 
+def mod_files(mods_v):
+    """Files of RomFS mod folders, the first folder winning a relative path (as the host layers DM_ROMFS_OVERLAY)."""
+    chosen = {}
+    for folder in mods_v:
+        for path, rel in source_files(folder): chosen.setdefault(rel, path)
+    return [(path, 'mods/' + rel) for rel, path in sorted(chosen.items())]
+
+
+def mod_zs_dicts(mods_v):
+    """Zstd dictionaries from RomFS mod folders (first folder winning), recording any unreadable pack instead of aborting."""
+    out, bad = {}, []
+    for folder in reversed(mods_v):
+        try: out.update(zs_dicts(folder))
+        except (Exception, SystemExit) as e:
+            bad.append(unreadable_why(e, f'mods/{os.path.basename(os.path.normpath(folder))}/Pack/ZsDic.pack.zs'))
+    return out, bad
+
+
+def mod_unreal_archives(mods_v, main_v):
+    """Report mod folders that hold Unreal shader code archives, which offline mod scanning does not decode."""
+    out = []
+    for folder in mods_v:
+        try:
+            if uepak.unreal_paks(folder, inline=False, mains=main_v) or uepak.io_shader_tocs(folder):
+                out.append(f'{folder}: Unreal shader code archives')
+        except (Exception, SystemExit) as e:
+            out.append(unreadable_why(e, folder))
+    return out
+
+
+def unity_common_strings(img):
+    import unityfs
+    try: return unityfs.common_strings(img)
+    except ValueError: return None   # not a Unity game
+
+
+def check_mods(romfs_v, main_v, mods_v, dlc_v=()):
+    """Scan RomFS mod folders alone and print counts plus a content digest of their shaders (and any Unity files needing game bundle type trees).
+    Lets build_ipa_from_nsp.py skip re-splitting when mods add no shaders or when only non-shader mod files change."""
+    global TARGET_NVN2
+    import tempfile
+    mfiles = mod_files(mods_v)
+    if not mfiles:
+        print('mod shaders: 0; deferred: 0; unread: 0')
+        return
+    TARGET_NVN2 = sdk_target_nvn2(main_v)
+    zdicts = {k: v for r in romfs_v + dlc_v for k, v in zs_dicts(r).items()}
+    mz, unread = mod_zs_dicts(mods_v)
+    zdicts.update(mz)
+    common = unity_common_strings(nso_image(main_v[0])) if main_v else None
+    J = int(os.environ.get('J', '8'))
+    roots = romfs_v + dlc_v + mods_v
+    yaz0_ok = _YAZ0_NATIVE and yaz0_native() is not None
+    with tempfile.TemporaryDirectory() as spool_dir:
+        with cf.ProcessPoolExecutor(J, initializer=_pool_init, initargs=(common, {}, zdicts, roots, yaz0_ok, TARGET_NVN2, spool_dir)) as ex:
+            paths = list(dict.fromkeys(p for p, _ in mfiles))
+            batches = (paths[i:i + 2048] for i in range(0, len(paths), 2048))
+            heads = dict(zip(paths, (head for batch in ex.map(file_heads, batches) for head in batch)))
+            with reuse_descriptors(roots):
+                try: big, small = plan_jobs(mfiles, heads, romfs_v, main_v)
+                except (Exception, SystemExit) as e:
+                    unread.append(unreadable_why(e, 'mods'))
+                    big, small = [], []
+            n = len(big) + len(small)
+            results = pooled(ex, big, n) + pooled(ex, small, n, len(big), chunk=16)
+        trees, defer = {}, []
+        for *_, extra in results:
+            if isinstance(extra, DeferredUnity):
+                defer.append(extra.args)
+                trees.update(extra.trees)
+            elif isinstance(extra, dict): trees.update(extra)
+        if defer:
+            import unityfs
+            results = [(*found, {}) if isinstance(extra, DeferredUnity) else (*found, extra) for *found, extra in results]
+            for k in unityfs.KNOWN_TREES: trees.setdefault(k, unityfs.known_tree(*k))
+            with cf.ProcessPoolExecutor(J, initializer=_pool_init, initargs=(common, trees, zdicts, roots, yaz0_ok, TARGET_NVN2, spool_dir)) as ex:
+                results += list(ex.map(scan_file, defer))
+        unread += [extra[1] for *_, extra in results if isinstance(extra, tuple)]
+        unread += mod_unreal_archives(mods_v, main_v)
+        deferred = [(rel, extra.args[0]) for rel, _, _, extra in results if isinstance(extra, DeferredUnity)]
+        keys, pairs, _ = merge_keys(results)
+        h = hashlib.sha256()
+        spool_fhs = {}
+        try:
+            for key in sorted(keys):
+                where, st, raw_ctl, raw_code = keys[key]
+                ctl, code = _load_payload(raw_ctl, raw_code, spool_fhs)
+                h.update(f'{key}\0{st}\0{where}\0'.encode())
+                h.update(hashlib.sha256(ctl).digest())
+                h.update(hashlib.sha256(code).digest())
+        finally:
+            for fh in spool_fhs.values(): fh.close()
+        for pair in sorted(pairs):
+            h.update(('\0'.join(pair) + '\n').encode())
+        for rel, path in sorted(deferred):
+            fh = hashlib.sha256()
+            with open(path, 'rb') as f:
+                while chunk := f.read(1 << 20): fh.update(chunk)
+            h.update(f'deferred\0{rel}\0'.encode())
+            h.update(fh.digest())
+    digest = h.hexdigest()[:32] if (keys or deferred) else ''
+    tail = f' (first: {unread[0]})' if unread else ''
+    dig = f'; digest: {digest}' if digest else ''
+    print(f'mod shaders: {len(keys)}; deferred: {len(deferred)}; unread: {len(unread)}{tail}{dig}')
+
+
 def sdk_target_nvn2(main_v):
     """Target shader architecture from the SDK beside main: True for Switch 2 (spec: Ounce), False for Switch 1 (non-Ounce sdk present), None if no sdk file is present."""
     saw_sdk = False
@@ -9086,13 +9271,23 @@ def main():
     global TARGET_NVN2
     from profile_guess import glsl_sources
     args = sys.argv[1:]
-    json_paths, sibling_v = False, []
+    if args and args[0] == '--check-mods':
+        rest, dlc_v = args[1:], []
+        if '--dlc' in rest:
+            i = rest.index('--dlc'); dlc_v = json.loads(rest[i + 1]); del rest[i:i + 2]
+        if len(rest) != 3: red('usage: shader_split.py --check-mods <RomFS JSON> <main JSON> <mod folders JSON> [--dlc <DLC JSON>]')
+        check_mods(json.loads(rest[0]), json.loads(rest[1]), json.loads(rest[2]), dlc_v)
+        return
+    json_paths, sibling_v, mod_v = False, [], []
     while args and args[0].startswith('--'):
         if args[0] == '--json-paths':
             json_paths = True
             args = args[1:]
         elif args[0] == '--sibling-roms' and len(args) >= 2:
             sibling_v = json.loads(args[1])
+            args = args[2:]
+        elif args[0] == '--mods' and len(args) >= 2:
+            mod_v = json.loads(args[1])
             args = args[2:]
         else:
             break
@@ -9117,9 +9312,7 @@ def main():
         files += source_files(romfs, tag)
         img = nso_image(mainnso)
         if not i:
-            import unityfs
-            try: common = unityfs.common_strings(img)
-            except ValueError: common = None   # not a Unity game
+            common = unity_common_strings(img)
         found = []; scan_blob(img, 'main' + ('@' + tag if tag else ''), found)
         if b'.rpkg\0' in img:
             found += glacier_embedded(img, 'main' + ('@' + tag if tag else ''))
@@ -9145,6 +9338,8 @@ def main():
             found += kha_shaders(img, 'main' + ('@' + tag if tag else ''))
         if b'KPKl' in img or b'bKPK' in img:
             found += keen_pak_shaders(img, 'main' + ('@' + tag if tag else ''))
+        if b'#version ' in img and 'glslcCompile' in main_imports(img) and glslc_module(os.path.dirname(os.path.abspath(mainnso))):
+            found += dxlib_glsl_shaders(img, 'main' + ('@' + tag if tag else ''))
         if RGXD in img: found += rgxd_shaders(img, 'main' + ('@' + tag if tag else ''))   # RAGE's built-in effects (Red Dead Redemption: 20 in main's data, 168 shaders that shaders.rpf lacks)
         if CGSB in img: found += cgsb_scan(img, 'main' + ('@' + tag if tag else ''))   # FromSoftware Switch 2 embedded CGSB shaders in main
         found += raw_shaders(img, 'main' + ('@' + tag if tag else ''),
@@ -9191,9 +9386,15 @@ def main():
         tag = 'program/' + (name.removesuffix('.img') if is_image(romfs) else name)
         files += source_files(romfs, tag)
     zdicts = {k: v for r in romfs_v + dlc_v for k, v in zs_dicts(r).items()}   # Tears of the Kingdom's zstd dictionaries (zs_dicts)
+    mfiles = mod_files(mod_v) if mod_v else []
+    mod_bad = []
+    if mod_v:
+        mz, mz_bad = mod_zs_dicts(mod_v)
+        zdicts.update(mz)
+        mod_bad.extend(mz_bad)
     # First pass: every file; Unity bundles carry type trees, and the Shader trees are collected on the way. Second pass: Unity serialized files without type trees are scanned again with the borrowed trees
     J = int(os.environ.get('J', '8'))
-    roots = romfs_v + dlc_v + sib_roms
+    roots = romfs_v + dlc_v + sib_roms + mod_v
     yaz0_ok = _YAZ0_NATIVE and yaz0_native() is not None   # compile yaz0.c once before spawning workers so a cold cache does not run J parallel builds or repeat failure warnings
     os.makedirs(pkg, exist_ok=True)
     spool_dir = os.path.join(pkg, '.split_tmp')
@@ -9201,11 +9402,17 @@ def main():
     os.makedirs(spool_dir, exist_ok=True)
     try:
         with cf.ProcessPoolExecutor(J, initializer=_pool_init, initargs=(common, {}, zdicts, roots, yaz0_ok, TARGET_NVN2, spool_dir)) as ex:
-            paths = list(dict.fromkeys(p for p, _ in files))
+            paths = list(dict.fromkeys(p for p, _ in files + mfiles))
             batches = (paths[i:i + 2048] for i in range(0, len(paths), 2048))
             heads = dict(zip(paths, (head for batch in ex.map(file_heads, batches) for head in batch)))
             with reuse_descriptors(roots):
                 big, files = plan_jobs(files, heads, romfs_v, main_v)
+                mod_big, mod_small = [], []
+                if mfiles:
+                    # Plan mod archives separately so patch-view archives (RE Engine kpka.jobs) do not overwrite game entries and a malformed mod index cannot abort the game's split.
+                    try: mod_big, mod_small = plan_jobs(mfiles, heads, romfs_v, main_v)
+                    except (Exception, SystemExit) as e: mod_bad.append(unreadable_why(e, 'mods'))
+            big += mod_big; files += mod_small
             n = len(big) + len(files)
             results += pooled(ex, big, n) + pooled(ex, files, n, len(big), chunk=16)
         trees, defer = {}, []
@@ -9220,15 +9427,31 @@ def main():
             for k in unityfs.KNOWN_TREES: trees.setdefault(k, unityfs.known_tree(*k))
             with cf.ProcessPoolExecutor(J, initializer=_pool_init, initargs=(common, trees, zdicts, roots, yaz0_ok, TARGET_NVN2, spool_dir)) as ex: again = list(ex.map(scan_file, defer))
             for rel, uniq, pr, extra in again:
-                if isinstance(extra, DeferredUnity): red(f'{rel}: Unity serialized file without type trees, and no bundle has a Shader type tree of the same hash to borrow')
+                if isinstance(extra, DeferredUnity):
+                    if rel.startswith('mods/'):
+                        mod_bad.append(f'{rel}: Unity serialized file without type trees')
+                    else:
+                        red(f'{rel}: Unity serialized file without type trees, and no bundle has a Shader type tree of the same hash to borrow')
             results += again
-        bad = [extra for *_, extra in results if isinstance(extra, tuple)]
+        bad = [extra for rel, *_, extra in results if isinstance(extra, tuple) and not rel.startswith('mods/')]
+        mod_bad += [extra[1] for rel, *_, extra in results if isinstance(extra, tuple) and rel.startswith('mods/')]
+        if mod_v: mod_bad += mod_unreal_archives(mod_v, main_v)
         if bad: print(f'[RED] {sum(e[2] for e in bad)} file(s) could not be read, their shaders are left out (first: {bad[0][1]})', flush=True)   # build_ipa_from_nsp.py reads this line
+        if mod_bad: print(f'mod shaders unread: {len(mod_bad)} (first: {mod_bad[0]})', flush=True)
         play_pairs = set()
         if len(args) > 8:
             played, play_pairs = glslc_play(args[8])
             results.append(('glslc_play', played, set(), {}))   # game files, boot captures and DLC retain ownership of any keys they share with play captures
-        keys, pairs, per_src = merge_keys(results, registered)
+        mod_pairs = set()
+        merged_inputs = []
+        for r in results:
+            if r[0].startswith('mods/'):
+                mod_pairs.update(r[2])
+                merged_inputs.append((r[0], r[1], set(), r[3]))
+            else:
+                merged_inputs.append(r)
+        keys, pairs, per_src = merge_keys(merged_inputs, registered)
+        pairs.update(pair for pair in mod_pairs if any(k in keys and keys[k][0].startswith(MODS_SOURCE) for k in pair[:3]))
         pairs.update(pair for pair in play_pairs if any(k in keys and keys[k][0].startswith('/glslc_play/') for k in pair[:3]))
         mesh = {(a, b, c) for a, b, *t in pairs if len(t) == 2 and t[1] == 'mesh' for c in (t[0],)}; pairs -= {(a, b, c, 'mesh') for a, b, c in mesh}
         geo = {(a, b) for a, b, *t in pairs if t == ['geo']}; pairs -= {(a, b, 'geo') for a, b in geo}
