@@ -69,7 +69,7 @@ class Idcl(unittest.TestCase):
                 plan, loose = jobs(root, path)
                 self.assertEqual(loose, [])
                 self.assertEqual(len(plan), 1)
-                with mock.patch.object(ss, 'oodle', return_value=self.raw) as decoder:
+                with mock.patch.object(ss._comp, 'oodle', return_value=self.raw) as decoder:
                     _, keys, pairs, extra = ss.scan_file(plan[0])
                 decoder.assert_called_once_with(packed, len(self.raw))
                 pair = (ss.skey(*fz.VS), ss.skey(*fz.PS))
@@ -82,7 +82,7 @@ class Idcl(unittest.TestCase):
         self.assertFalse(idcl.needs_oodle(self.path))
         self.assertEqual(profile_guess.decoder_archives([self.root])['oodle_idcl'], 0)
         plan, _ = jobs(self.root, self.path)
-        with mock.patch.object(ss, 'oodle') as decoder:
+        with mock.patch.object(ss._comp, 'oodle') as decoder:
             _, keys, _, extra = ss.scan_file(plan[0])
         decoder.assert_not_called()
         self.assertEqual((len(keys), extra), (2, {}))
@@ -152,6 +152,22 @@ class Idcl(unittest.TestCase):
         self.assertEqual(loose, [])
         self.assertEqual(len(plan), 2)
 
+    def test_v13_standard_header_and_empty_archive(self):
+        packed = b'\x8c\x06compressed'
+        contents = archive(packed, len(self.raw), version=13)
+        self.path.write_bytes(contents)
+        self.assertEqual(idcl.shaders(self.path), [('program', len(contents) - len(packed), len(packed), len(self.raw))])
+        self.assertTrue(idcl.needs_oodle(self.path))
+        self.assertEqual(profile_guess.decoder_archives([self.root])['oodle_idcl'], 1)
+
+        empty = bytearray(0x84)
+        empty[:8] = idcl.MAGIC_V13
+        struct.pack_into('<6Q', empty, 0x48, 0x78, 0x80, 0x78, 0x80, 0x80, 0xc0)
+        empty[0x80:] = b'IDCL'
+        self.path.write_bytes(empty)
+        self.assertEqual(idcl.shaders(self.path), [])
+        self.assertEqual(jobs(self.root, self.path), ([], []))
+
     def test_other_version_is_left_to_loose_scan(self):
         self.path.write_bytes(archive(self.raw, len(self.raw), version=14))
         self.assertFalse(idcl.needs_oodle(self.path))
@@ -170,7 +186,7 @@ class Idcl(unittest.TestCase):
 
     def test_reflection_only_member_without_glslc_does_not_abort_batch(self):
         stub = b'reflection-only permutation stub with no compiled stages'
-        with mock.patch.object(ss, 'open', mock.mock_open(read_data=stub + self.raw)):
+        with mock.patch.object(ss._fmt, 'open', mock.mock_open(read_data=stub + self.raw)):
             entries = [('stub', 0, len(stub), len(stub)), ('program', len(stub), len(self.raw), len(self.raw))]
             found = ss.idcl_shaders('archive.resources', 'base/archive.resources', entries)
         self.assertEqual(len(found), 2)

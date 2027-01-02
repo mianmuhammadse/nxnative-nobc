@@ -22,6 +22,7 @@ static int hid_mutex_lock(pthread_mutex_t *m) {
     return pthread_mutex_lock(m);
 }
 #include "../pad_slots.h"
+#include "../input_map.h"
 #include "../front.h"
 #include "../account_users.h"
 #include <mach-o/getsect.h>
@@ -80,7 +81,11 @@ void dm_gfx_texlist(int target) { (void)target; }
 int dm_guest_as_contains(uintptr_t a) { (void)a; return 0; }
 void dm_gfx_restop(void) {}
 void dm_gfx_memtrim(void) {}
-void dm_gfx_texraw(uint64_t serial, const char *path) { (void)serial; (void)path; }
+static int texraw_calls; static uint64_t texraw_serial; static unsigned texraw_level; static char texraw_path[256];
+void dm_gfx_texraw(uint64_t serial, unsigned level, const char *path) {
+    texraw_calls++; texraw_serial = serial; texraw_level = level;
+    snprintf(texraw_path, sizeof texraw_path, "%s", path ? path : "");
+}
 void dm_ctl_peek(uint64_t a, int n) { (void)a; (void)n; }
 void crash_dump_now(const char *why) { (void)why; }
 void dm_ctl_memdump(uint64_t a, uint64_t n, const char *path) { (void)a; (void)n; (void)path; }
@@ -232,6 +237,15 @@ static void t_npads(void) {
     h_hid_ShowCtrl(info, NULL);
     CHECK(info[0] == 4, "the applet reports four players");
 
+    // Each pad contributes only its mapped targets. A click between reads arrives once, a held paddle leaves with its controller.
+    pad_map map; pad_map_default(&map);
+    CHECK(!pad_map_parse(&map, "Paddle1=A,A=B,Touchpad=Minus"), "extra button map");
+    uint64_t paddle = pad_map_target(&map, IM_PAD_PADDLE1);
+    dm_pad_set_player(1, paddle | pad_map_target(&map, IM_PAD_TOUCHPAD), 0, 0, 0, 0);
+    dm_pad_set_player(1, paddle, 0, 0, 0, 0);
+    CHECK(npad_of(1, STYLE_FULLKEY).buttons == (DM_BTN_A | DM_BTN_MINUS) && npad_of(1, STYLE_FULLKEY).buttons == DM_BTN_A,
+          "player 2 receives the click once and the held paddle directly, without source bits");
+    CHECK(buttons_of(0, STYLE_FULLKEY) == DM_BTN_Y, "player 1 still has only its own button");
     // Player 2 goes away: No2 disconnected, its input released
     dm_pad_players(0x1);
     CHECK(h_hid_GetStyle(&(uint32_t){1}) == 0 && atomic_load(&g_pad_btn[1]) == 0, "a disconnected player's npad and input are cleared");
@@ -3073,6 +3087,31 @@ static void t_applet_boxes(void) {
     #undef BOX
 }
 
+static void run_ctl_texraw(const char *arg) {
+    char buf[256];
+    snprintf(buf, sizeof buf, "%s", arg);
+    ctl_texraw(buf);
+}
+static void t_ctl_texraw(void) {
+    texraw_calls = 0; texraw_serial = 0; texraw_level = 99; texraw_path[0] = 0;
+    run_ctl_texraw("37 /tmp/a.raw");
+    CHECK(texraw_calls == 1 && texraw_serial == 37 && texraw_level == 0 && !strcmp(texraw_path, "/tmp/a.raw"),
+          "ctl_texraw: bare serial defaults to level 0");
+    run_ctl_texraw("37.4 /tmp/mip.raw");
+    CHECK(texraw_calls == 2 && texraw_serial == 37 && texraw_level == 4 && !strcmp(texraw_path, "/tmp/mip.raw"),
+          "ctl_texraw: serial.level parses explicit mip level");
+    run_ctl_texraw(" \t 42.12\t/tmp/my mip.raw");
+    CHECK(texraw_calls == 3 && texraw_serial == 42 && texraw_level == 12 && !strcmp(texraw_path, "/tmp/my mip.raw"),
+          "ctl_texraw: leading/tab whitespace and spaces in path are handled");
+    const char *bad[] = {
+        "", "   ", "-1 /tmp/a", "37. /tmp/a", "37.a /tmp/a", "37.4x /tmp/a", "37x /tmp/a",
+        "37 ", "37.4 ", "37.4294967296 /tmp/a", "999999999999999999999 /tmp/a",
+    };
+    int before = texraw_calls;
+    for (size_t i = 0; i < sizeof bad / sizeof bad[0]; i++) run_ctl_texraw(bad[i]);
+    CHECK(texraw_calls == before, "ctl_texraw: malformed, missing-path, and overflow inputs are rejected");
+}
+
 int main(void) {
     CHECK(setenv("DM_RUMBLE_LOG", "1", 1) == 0, "enable rumble diagnostics");
     setenv("DM_IMU_DELAY", "0", 1);   // the tests of the live history read it at the present; t_live_delay checks the playout delay
@@ -3185,6 +3224,7 @@ int main(void) {
     t_lone_joydual();
     t_resort_split();
     t_split_half_npad();
+    t_ctl_texraw();
     printf("hid players: %d checks, %d failed\n", checks, fails);
     return fails != 0;
 }

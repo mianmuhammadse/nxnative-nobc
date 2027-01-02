@@ -21,6 +21,7 @@ void mtl_pool_add(const void *mem, uint64_t size);
 void mtl_pool_add_flags(const void *mem, uint64_t size, uint32_t flags);
 void mtl_pool_addressed(const void *mem, uint64_t size);   // the game holds a GPU address in this range, so raw global memory may reach it
 void mtl_pool_unaddress(const void *mem, uint64_t size);   // a virtual reservation is munmapped: drop stale addressed ranges before the OS reuses the VA
+void mtl_pool_shcode(uint64_t addr);                       // nvnProgramSetShaders placed shader code in this pool: skip it in gmem_map while it holds no GPU data
 void mtl_pool_del(const void *mem);
 void mtl_pool_replace(const void *const *del, int ndel, const void *const *add, const uint64_t *size, int nadd);   // in one step for every lookup (a sparse pool's runs, hle_nvn.c vrun_set)
 void mtl_vbuf_add(const void *buf_obj, const void *pool, const void *mem, uint64_t size);   // live NVNbuffer in a virtual pool (bounds MTL_LEN_UNKNOWN and admits its segments to gmem_map)
@@ -38,8 +39,10 @@ void dm_gfx_addr_note(uint64_t a, char *note, size_t n);   // what the graphics 
 // memory pool Finalize: evict the textures built on this pool (pool object address) from the storage-sharing table
 void mtl_alias_drop_pool(const void *pool);
 void mtl_alias_drop_range(const void *pool, const void *base, uint64_t off, uint64_t size);
-// physical memory pool Finalize: the shared placement sparse tiles of its memory go back once no texture maps them (sp_release)
+// physical memory pool Finalize: the shared placement sparse tiles of its memory go back once no texture maps them (sp_release),
+// and hot shared-edge poll entries over its memory stop before the dirty range and backing memory go
 void mtl_sp_phys_gone(const void *mem, uint64_t size);
+void mtl_pkg_hot_drop_mem(const void *mem, uint64_t size);
 // Explicit length sentinel for lookups whose extent is not known on the CPU (indirect index buffers, address-bound storage buffers).
 // Known 0- and 1-byte lookups stay bounded and never promote a chunked large pool to a whole-pool buffer.
 #define MTL_LEN_UNKNOWN UINT64_MAX
@@ -99,7 +102,8 @@ void mtl_sub_counter(uint64_t addr, uint32_t type);                       // Wri
 void mtl_sub_report_value(uint64_t addr, uint32_t v);                     // Write a 16-byte NVNcounterData { (uint64_t)v, timestamp } after completion
 uint64_t mtl_sub_commit(void);
 int mtl_sub_can_coalesce(int has_write);               // whether another queued NQ_COMMANDS node can continue the open Metal submission without breaking ordering or submission-start syncs
-void mtl_sub_coalesce_step(int sync_barrier, int ub_changed, int queue_switch); // advance per-submit encode caches and intra-submission barriers before executing a coalesced NQ_COMMANDS node
+void mtl_exec_keep_lc(int on);                         // keep lazy clears queued across OP_END while nq_worker may coalesce another command buffer into this submission
+void mtl_sub_coalesce_step(int sync_barrier, int ub_changed, int queue_switch, int new_job); // advance per-submit encode caches, texture write polls, and intra-submission barriers before executing a coalesced NQ_COMMANDS node
 uint64_t mtl_reg_gen_now(void);                        // current descriptor/pool registration generation (g_reg_gen)
 void mtl_sub_set_reg_gen(uint64_t rg);                 // freeze submission registration floor during nq_worker replay (0 = live)
 

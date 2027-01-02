@@ -490,6 +490,7 @@ static void *nq_worker(void *unused) {
                 nq_receipt *local_fences[NQ_COALESCE_MAX];
                 unsigned nlocal_fences = 0, co_nodes = 0;
                 nq_queue *cur_q = q;
+                mtl_exec_keep_lc(1);
                 for (nq_node *cur = n; ; ) {
                     mtl_ubq_set(cur->ubq); mtl_b2tq_set(cur->b2tq, cur->bytes); mtl_sbq_set(cur->sbq);
                     mtl_exec(cur->bytes);
@@ -515,7 +516,9 @@ static void *nq_worker(void *unused) {
                         nq_node *on = oq->first->first;
                         if (nq_node_ready_locked(on) && (oq->first->frame < j_frame || on->kind == NQ_PRESENT)) other_urgent = 1;
                     }
-                    if (!fenced && !nq_test_held && !other_urgent) {
+                    // Re-check mtl_sub_can_coalesce under nq_mu so WriteTexels, sparse maps, or shadow writes
+                    // published before a newly queued submission are observed before popping it.
+                    if (!fenced && !nq_test_held && !other_urgent && mtl_sub_can_coalesce(cur->wreceipt != NULL)) {
                         int p_sync = 0, p_job = 0;
                         nq_node *target = nq_peek_queue_locked(cur_q, j_frame, local_fences, nlocal_fences, NULL, 0, NQ_COALESCE_MAX, &p_sync, &p_job);
                         if (target) {
@@ -569,7 +572,8 @@ static void *nq_worker(void *unused) {
                     co_nodes++;
                     int ub_changed = crossed_job || cur->ubq != NULL || nx->ubq != NULL;
                     // End any open render pass and preserve cur_q bindings before activating picked_q.
-                    mtl_sub_coalesce_step(crossed_sync, ub_changed, picked_q != cur_q);
+                    mtl_sub_coalesce_step(crossed_sync, ub_changed, picked_q != cur_q, crossed_job);
+                    if (crossed_job) nvn_ft_poll();
                     if (picked_q != cur_q) {
                         mtl_queue_activate(picked_q->serial);
                         mtl_set_queue_origin_lower_left(picked_q->origin);
@@ -578,6 +582,7 @@ static void *nq_worker(void *unused) {
                     if (nx->submit_rg > sub_rg) { sub_rg = mtl_reg_gen_now(); mtl_sub_set_reg_gen(sub_rg); }
                     cur = nx;
                 }
+                mtl_exec_keep_lc(0);
                 fence=mtl_sub_commit();
                 mtl_sub_set_reg_gen(0);
             } else {

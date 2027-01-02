@@ -410,12 +410,16 @@ class PackReuse(unittest.TestCase):
                 p = self.tmp / name; st = p.stat(); data = p.read_bytes(); p.write_bytes(bytes([data[0] ^ 1]) + data[1:])
                 os.utime(p, ns=(st.st_atime_ns, st.st_mtime_ns)); self.assert_repacked()
 
+    @staticmethod
+    def toggle_owner_write(p):
+        p.chmod(p.stat().st_mode ^ 0o200)   # a fixed mode may already match under the caller's umask
+
     def test_romfs_and_aoc_stat_trees_include_paths_modes_and_empty_directories(self):
         self.pack()
         for name in ('romfs/marker', 'aoc/1/data'):
             with self.subTest(name=name):
                 p = self.tmp / name; p.write_bytes(b'changed size'); self.assert_repacked()
-                p.chmod(0o600); self.assert_repacked()
+                self.toggle_owner_write(p); self.assert_repacked()
                 p.with_name('added').write_bytes(b'new'); self.assert_repacked()
                 p.with_name('added').rename(p.with_name('renamed')); self.assert_repacked()
         (self.tmp / 'romfs/new-empty').mkdir(); self.assert_repacked()
@@ -523,7 +527,7 @@ class PackReuse(unittest.TestCase):
         st = launcher.stat(); os.utime(launcher, ns=(st.st_atime_ns, st.st_mtime_ns + 1000000000)); self.assert_repacked()
         extra = Path(self.args.out) / 'Contents/extra'; extra.mkdir(); self.assert_repacked()
         empty = Path(self.args.out) / 'Contents/PlugIns/GameData.bundle/Contents/Resources/romfs/empty'
-        empty.chmod(0o700); self.assert_repacked()
+        self.toggle_owner_write(empty); self.assert_repacked()
         empty.rename(empty.with_name('renamed')); self.assert_repacked()
         shutil.rmtree(self.args.out); self.assert_repacked()
 
@@ -541,7 +545,7 @@ class PackReuse(unittest.TestCase):
         changes = (('GameData.bundle/Contents/Resources/romfs/marker', lambda p: p.write_bytes(b'gamf')),   # the same size
                    ('ShaderLibraries.bundle/Contents/Resources/msl/msl/added.metallib', lambda p: p.write_bytes(b'x')),
                    ('PipelineArchive.bundle/Contents/Resources/pso/gpu.mtl4a', Path.unlink),
-                   ('AddOnContent.bundle/Contents/Resources/aoc/1/data', lambda p: p.chmod(0o600)))
+                   ('AddOnContent.bundle/Contents/Resources/aoc/1/data', self.toggle_owner_write))
         for name, change in changes:
             with self.subTest(change=name):
                 change(plugins / name); out = self.pack()
@@ -1278,7 +1282,7 @@ class App(unittest.TestCase):
             r, text = run()
             self.assertEqual(r['DM_KEYMAP'], 'ZR=56,ZL=59,L=58,R=60')
             # Invalid values (including Command 54/55, Caps Lock 57, fn 63, and back buttons in DM_KEYMAP) are ignored whole; valid peer still applies
-            for bad in ('Q=1', 'A=40,Q=1', 'A=128', 'A=54', 'A=55', 'A=57', 'A=63', 'A=abc', 'A=LUp', 'GL=40'):
+            for bad in ('Q=1', 'A=40,Q=1', 'A=128', 'A=54', 'A=55', 'A=57', 'A=63', 'A=abc', 'A=LUp', 'GL=40', 'Paddle1=40'):
                 with self.subTest(bad=bad):
                     save('DM_KEYMAP', '-string', bad)
                     r, text = run()
@@ -1289,12 +1293,18 @@ class App(unittest.TestCase):
             save('DM_PAD_MAP', '-string', 'GL=B,GR=A')
             r, text = run()
             self.assertEqual(r['DM_PAD_MAP'], 'GL=B,GR=A')
-            for bad in ('A=40', 'A=LUp', 'SL=A', 'A=GL', 'GL=GR', ''):
+            extra = 'A=B,GL=X,Paddle1=ZL,BackL=LS,BackR=none,Touchpad=Minus'
+            save('DM_PAD_MAP', '-string', extra)
+            for target in (app, app_with_settings):
+                r, text = run(target)
+                self.assertEqual(r['DM_PAD_MAP'], extra)
+            for bad in ('A=40', 'A=LUp', 'SL=A', 'A=GL', 'GL=GR', 'A=B,GL=Touchpad', 'Paddle1=BackL', ''):
                 with self.subTest(bad_pad=bad):
                     save('DM_PAD_MAP', '-string', bad)
                     r, text = run()
                     self.assertNotIn('DM_PAD_MAP', r)
                     self.assertIn(f'saved choice DM_PAD_MAP={bad} ignored', text)
+                    self.assertNotIn('[RED] input map:', text)   # whole-choice validation uses the silent parser
             save('DM_PAD_MAP', '-float', '1.5')
             r, text = run()
             self.assertNotIn('DM_PAD_MAP', r)
@@ -2155,6 +2165,7 @@ class RuntimeCompilerBundleTest(unittest.TestCase):
         sources = pack_app.runtime_sources()
         source_set = {p.resolve() for p in sources}
         self.assertIn((REPO / 'dm/tools/nso.py').resolve(), source_set)
+        self.assertIn((REPO / 'dm/gfx/tools/dmsh_xlate_bin/THIRD-PARTY-NOTICES.txt').resolve(), source_set)
         expected_xlate = {p.resolve() for p in dmsh_chain.xlate_source_files()}
         self.assertTrue(expected_xlate.issubset(source_set))
         for p in sources:

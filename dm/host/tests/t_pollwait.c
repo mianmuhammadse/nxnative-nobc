@@ -22,17 +22,11 @@ static int test_nanosleep(const struct timespec *request, struct timespec *remai
     if (sleep_hook) sleep_hook();
     return 0;
 }
-static _Thread_local struct timespec wait_start;
-static int test_clock_gettime(clockid_t clock, struct timespec *ts) {
-    int r = clock_gettime(clock, ts);
-    if (!r && clock == CLOCK_REALTIME) wait_start = *ts;
-    return r;
-}
 static int signal_wait, waiter_ready;   // signal_wait is set before starting the signaller; waiter_ready is protected by G
 static pthread_cond_t ready_cv = PTHREAD_COND_INITIALIZER;
-static int test_timedwait(pthread_cond_t *cv, pthread_mutex_t *mutex, const struct timespec *deadline) {
-    if (!signal_wait) return pthread_cond_timedwait(cv, mutex, deadline);
-    int64_t ns = (deadline->tv_sec - wait_start.tv_sec) * 1000000000ll + deadline->tv_nsec - wait_start.tv_nsec;
+static int test_timedwait_rel(pthread_cond_t *cv, pthread_mutex_t *mutex, const struct timespec *rel) {
+    if (!signal_wait) return pthread_cond_timedwait_relative_np(cv, mutex, rel);
+    int64_t ns = (int64_t)rel->tv_sec * 1000000000ll + rel->tv_nsec;
     assert(ns == 250000);   // the production wait must have been lengthened, not merely counted as a backoff
     waiter_ready = 1; pthread_cond_signal(&ready_cv);
     // Only the signal case has no OS timeout: the signaller must run after this
@@ -41,13 +35,11 @@ static int test_timedwait(pthread_cond_t *cv, pthread_mutex_t *mutex, const stru
     return pthread_cond_wait(cv, mutex);
 }
 #define now_ns test_now_ns
-#define clock_gettime test_clock_gettime
-#define pthread_cond_timedwait test_timedwait
+#define pthread_cond_timedwait_relative_np test_timedwait_rel
 #define nanosleep test_nanosleep
 #include "../hle_thread.c"
 #undef now_ns
-#undef clock_gettime
-#undef pthread_cond_timedwait
+#undef pthread_cond_timedwait_relative_np
 #undef nanosleep
 
 static _Atomic uint32_t mutex_word, condition_key;
@@ -414,6 +406,45 @@ int main(void) {
         assert(backoffs() == b_work);
     }
     puts("PASS: 3-yield barriers (DKB S1,S1,S2 and Ocarina S1,S2,S3 + SleepThread(20000)) back off while moving work loops do not");
+
+    // Tight empty TryReceive[Light]MessageQueue poll back-off (dm_mq_poll):
+    // - first MQ_POLL_MIN empty polls or gaps > SPIN_GAP_NS or received messages do not back off
+    // - sustained tight empty polls on one queue from one caller back off after 2 ms
+    // - changing queue or caller or receiving a message resets the run
+    {
+        uint64_t q1 = 0, q2 = 0;
+        atomic_fetch_add(&poll_clock, 30000);
+        uint64_t b0 = backoffs();
+        unsigned s0 = sleep_requests;
+        for (int i = 0; i < MQ_POLL_MIN; i++) dm_mq_poll(&q1, 0x523a5c, 0);
+        assert(backoffs() == b0 && sleep_requests == s0);
+        for (int i = 0; i < 199; i++) {   // 0..1.99 ms after MQ_POLL_MIN: no back-off yet
+            atomic_fetch_add(&poll_clock, 10000);
+            dm_mq_poll(&q1, 0x523a5c, 0);
+            assert(backoffs() == b0 && sleep_requests == s0);
+        }
+        atomic_fetch_add(&poll_clock, 10000);   // 2.00 ms: backs off
+        dm_mq_poll(&q1, 0x523a5c, 0);
+        assert(backoffs() == b0 + 1 && sleep_requests == s0 + 1);
+        // Receiving a message resets the run
+        dm_mq_poll(&q1, 0x523a5c, 1);
+        atomic_fetch_add(&poll_clock, 10000);
+        dm_mq_poll(&q1, 0x523a5c, 0);
+        assert(backoffs() == b0 + 1 && sleep_requests == s0 + 1);
+        // Gap > SPIN_GAP_NS resets the run
+        for (int i = 0; i < MQ_POLL_MIN; i++) dm_mq_poll(&q1, 0x523a5c, 0);
+        atomic_fetch_add(&poll_clock, 30000);
+        dm_mq_poll(&q1, 0x523a5c, 0);
+        assert(backoffs() == b0 + 1 && sleep_requests == s0 + 1);
+        // Switching between two queues never backs off
+        for (int i = 0; i < 300; i++) {
+            dm_mq_poll(&q1, 0x523a5c, 0);
+            dm_mq_poll(&q2, 0x523a5c, 0);
+            atomic_fetch_add(&poll_clock, 10000);
+        }
+        assert(backoffs() == b0 + 1 && sleep_requests == s0 + 1);
+    }
+    puts("PASS: dm_mq_poll backs off tight empty message-queue spin loops without throttling messages, gaps, or distinct queues");
 
     r[0] = ev_w; svc_thread(0x16, r); r[0] = ev_r; svc_thread(0x16, r);
     return 0;

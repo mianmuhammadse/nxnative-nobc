@@ -160,6 +160,7 @@ class Progress:
     (for output piped to a file); off = only each stage's start and end lines. Counters come from set(), or from a poll function that runs in a thread of its own (it may walk a big folder) and returns set()'s arguments.
     Messages go through say(), which prints them above the live line. json (for a program that shows the build) = one JSON object per stdout line instead: the events stage, step, progress, stage_end, say, shaders_stale and game;
     a count change goes out at most every JSON_INTERVAL seconds (the ticker sends one held back), any other change at once"""
+    ETA_WINDOW = 60
     SPIN, BLOCKS, POLL, JSON_INTERVAL = '⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏', ' ▏▎▍▌▋▊▉', 1.0, 0.5
 
     def __init__(self, mode='off'):
@@ -176,7 +177,7 @@ class Progress:
         with self.lock:
             self.end()
             self.k += 1; now = time.time()
-            self.cur = types.SimpleNamespace(name=name, step=step, unit='', total=None, done=None, est=False, note='', t0=now, hist=collections.deque(), beat=now, pstop=None, jlast=None, jstate=None)
+            self.cur = types.SimpleNamespace(name=name, step=step, unit='', total=None, done=None, est=False, note='', t0=now, hist=collections.deque(), beat=now, pstop=None, jlast=None, jstate=None, jeta=None)
             if self.mode == 'json':
                 self._json({'ev': 'stage', 'k': self.k, 'n': self.n, 'name': name, 'step': step, 't': round(now, 3)})
             elif self.mode != 'bar': self._out(f'[{clock()}] [{self.k}/{self.n}] {name}' + (f' · {step}' if step else '') + ' …')
@@ -209,21 +210,23 @@ class Progress:
             if total is not None: st.total = total
             if est is not None: st.est = est
             if note is not None: st.note = note
-            if done is not None:
+            if done is not None and done != st.done:
                 st.done = done; now = time.time(); st.hist.append((now, done))
-                while len(st.hist) > 2 and st.hist[1][0] < now - 60: st.hist.popleft()   # the ETA follows the rate of the last minute
+                while len(st.hist) > 2 and st.hist[1][0] < now - self.ETA_WINDOW: st.hist.popleft()   # the ETA follows the rate of the last minute
             if self.mode == 'json': self._json_progress(st)
 
     def _json_progress(self, st, force=False):   # a progress event when anything changed; a count change alone waits JSON_INTERVAL unless forced (the caller holds the lock)
         state = (st.step, st.total, st.unit, st.est, st.note, st.done)
-        if state == st.jstate: return
+        eta = self._eta(st)
+        expired = st.jeta is not None and eta is None
+        if state == st.jstate and (force or not expired): return   # clear a stale ETA once, unless stage_end follows
         now = time.monotonic()
         if not force and st.jstate is not None and state[:-1] == st.jstate[:-1] and now - st.jlast < self.JSON_INTERVAL: return
-        st.jlast, st.jstate = now, state
+        st.jlast, st.jstate, st.jeta = now, state, eta
         self._json({'ev': 'progress', 'k': self.k, 'name': st.name, 'step': st.step, 'done': st.done, 'total': st.total,
                     'unit': st.unit, 'est': st.est, 'note': st.note,
                     'frac': min(st.done / st.total, 0.99) if st.total and st.done is not None else None,
-                    'eta': self._eta(st), 'elapsed': round(time.time() - st.t0, 3)})
+                    'eta': eta, 'elapsed': round(time.time() - st.t0, 3)})
 
     def _json(self, obj):   # one JSON object per stdout line (a message's newlines are escaped)
         obj.setdefault('t', round(time.time(), 3))
@@ -268,7 +271,10 @@ class Progress:
         if not st.total or len(st.hist) < 2: return None
         (t1, d1), (t2, d2) = st.hist[0], st.hist[-1]
         if t2 - t1 < 3 or d2 <= d1: return None
-        return max(st.total - st.done, 0) * (t2 - t1) / (d2 - d1)
+        left = (st.total - d2) * (t2 - t1) / (d2 - d1)
+        age = max(0, time.time() - t2)
+        if age >= self.ETA_WINDOW or age >= left: return None
+        return left - age
 
     def _fields(self, st):   # (head, fraction done or None, count, note, times)
         head = f'[{self.k}/{self.n}] {st.name}' + (f' · {st.step}' if st.step else '')
@@ -1862,14 +1868,26 @@ def scan_nup(paths, want=None, program=None, packed_with=None):
     return app, {'base': base, 'updates': sorted(vers.items()), 'dlc': [(tid, None, k) for tid, k in sorted(dlc.items())], 'nup': n}
 
 
-def extract_nup(ex, name, k, base, app, n, total=None):   # one version of a NUP (k: its base or an update package) into the layout extract makes; the code modules and the image are kept while unchanged
-    dst = ex / name; part = dst / 'RomFS.img.part'
+def romfs_progress(dst, siblings):
+    # Both packers write the main image, then siblings by program index. Later images can still be from a previous build.
+    parts = [dst / 'RomFS.img.part'] + [dst / pack_nup.PROGRAMS / f'{i}.img.part' for i in sorted(siblings)]
     def poll():
-        try: return {'done': part.stat().st_size}
-        except OSError: return None
+        for i, part in enumerate(parts):
+            try: size = part.stat().st_size
+            except OSError: continue
+            return {'done': size + sum(p.with_suffix('').stat().st_size for p in parts[:i])}
+    return poll
+
+
+def extract_nup(ex, name, k, base, app, n, total=None):   # one version of a NUP (k: its base or an update package) into the layout extract makes; the code modules and the image are kept while unchanged
+    dst = ex / name
     try:
-        PROG.stage(f'unpack {name}', poll=poll, unit='B', total=pack_nup.romfs_bytes(n, k, base) if total is None else total, est=True)
-        how = pack_nup.pack_version(n, k, base, app, dst, say=lambda s: None, step=lambda s: PROG.set(step=s), note=say)
+        if total is None: total = pack_nup.romfs_bytes(n, k, base)
+        PROG.stage(f'unpack {name}', poll=romfs_progress(dst, pack_nup.sibling_romfs(n, k)), unit='B', total=total, est=True)
+        def step(s):
+            if s == 'unpacking': PROG.set(step=s, unit='B', total=total, est=True)
+            else: PROG.set(step=s)
+        how = pack_nup.pack_version(n, k, base, app, dst, say=lambda s: None, step=step, note=say)
     except pack_nup.Error as e: raise BuildError(str(e)) from e
     PROG.end(amount((dst / 'RomFS.img').stat().st_size, 'B') + {'kept': ', reused (inputs unchanged)', 'verified': ', reused (image checked)'}.get(how, ''))
     return dst
@@ -2010,13 +2028,10 @@ def scan_dump(dump, want=None, package='', program=None, packed_with=None):
 
 
 def extract_dump(ex, name, src, app, total=None, under=None, siblings=None):   # one version of a dump folder (src: base/, updates/<version>/, or game_switch*/) into the layout extract makes; the code modules and the image are kept while unchanged
-    dst = ex / name; part = dst / 'RomFS.img.part'
-    def poll():
-        try: return {'done': part.stat().st_size}
-        except OSError: return None
+    dst = ex / name
     if total is None:
         total = (pack_dump.layered_size(under, src / 'romfs') if under is not None else tree_size(src / 'romfs')[1]) + sum(tree_size(d)[1] for d in (siblings or {}).values())
-    PROG.stage(f'pack {name}', poll=poll, unit='B', total=total, est=True)
+    PROG.stage(f'pack {name}', poll=romfs_progress(dst, siblings or {}), unit='B', total=total, est=True)
     try: pack_dump.pack_version(src, app, dst, say=lambda s: None, under=under, siblings=siblings)
     except pack_dump.Error as e: raise BuildError(str(e)) from e
     PROG.end(amount((dst / 'RomFS.img').stat().st_size, 'B'))
@@ -2158,7 +2173,7 @@ def packed_romfs(repo, game, app, *, profile_dir=None, trinity_overlay=None, sou
         input_files.extend((rules, Path(adapter.__file__)))
     generated_paths = [commandline.as_posix()] if redengine_layout else []
     if trinity_scripts:
-        input_files.extend(repo / 'dm/gfx/tools' / name for name in ('trinity_steps.py', 'shader_split.py'))
+        input_files.extend(python_tool_files(repo, 'dm/gfx/tools/trinity_steps.py', ('dm/gfx/tools', 'dm/tools')))
         generated_paths.extend(p.as_posix() for p in (TRINITY_DESCRIPTOR, TRINITY_SCRIPT))
     inputs = fingerprint(source_id, [p.as_posix() for p in relpaths] + generated_paths, ('files', input_files))
     if dst.is_file() and reused(stamp, fingerprint(inputs, romfs_image.file_identity(dst))) is not None:
@@ -3696,7 +3711,7 @@ def split_shaders(py, repo, roms, mains, pkg, env, logs, g, provisional=False, o
     if bad and not provisional and not ALLOW_DAMAGED:   # --allow-damaged still has to pass every registered shader-table comparison below
         raise BuildError(f'{bad.group(0).removeprefix("[RED] ")}; some game files could not be read (each file in {logs / "shader_split.log"})')
     if bad: say(f'{bad.group(0)}; the IPA goes without them (each file in {logs / "shader_split.log"})')
-    if m and m.group(1) == '0':   # dmsh_build.py would make no library, and the iOS shader step stop with no word of why
+    if (m and m.group(1) == '0') or not tool_inputs.split_has_shaders(tmp / 'tables' / 'shader_map.tsv'):   # dmsh_build.py would make no library, and the iOS shader step stop with no word of why
         media = [(magic, name) for magic, name in pg.MAGICS if name in NON_SHADER_MAGICS]
         unknown = unknown_headers((f for r in (*roms, *sib_roms, *dlc_roms) for f in pg.romfs_files(r)), 5, media)   # keep shader/archive headers too: the split found nothing in them. Here too: a registered profile has no survey, and a report often holds only this error
         raise BuildError('\n'.join(['the shader split found no shaders in main or the RomFS: the game keeps them in a form shader_split.py does not read; locate them (docs/agents) and add a reader']
@@ -4426,7 +4441,16 @@ def mac_run(work, game, patched, host, font, msl, aoc, gfx, lang, env, logs, g, 
         PROG.add(1); PROG.stage('Pipeline prebuild', step='building')
         penv = run_saves.cloud_off(dict(env, **{k: str(v) for k, v in renv.items()}, DM_PSO_PREBUILD='tool'))   # the environment file's DM_SAVE_SYNC is for the player's runs
         if g.get('depth_mode', 'gl') == 'zero': penv['DM_PSO_PREBUILD_DEPTH'] = 'zero'   # a game that sets the near = 0 depth mode (the profile says so: the host learns it only at run time, which for a provisional or derived profile includes its check boots)
-        run([host], logs / 'pso_prebuild.log', env=penv, cwd=rd)
+        def prebuild_line(line):
+            if m := re.search(r'pipeline prebuild: (?:(\d+) of )?(\d+) (shader pairs|pairs|prewarm lines)(?: of |,)', line):
+                if total := int(m[2]):
+                    warm = m[3] == 'prewarm lines'
+                    PROG.set(step='prewarming' if warm else 'building', done=int(m[1] or 0), total=total, unit='lines' if warm else 'pairs')
+            elif m := re.search(r'pipeline prebuild done: (\d+) pairs,', line):
+                if total := int(m[1]): PROG.set(step='building', done=total, total=total, unit='pairs')
+            elif m := re.search(r"pipeline prebuild: the prewarm lists' (\d+) lines in ", line):
+                if total := int(m[1]): PROG.set(step='prewarming', done=total, total=total, unit='lines')
+        run([host], logs / 'pso_prebuild.log', env=penv, cwd=rd, on_line=prebuild_line)
         PROG.end()
     if partial: renv['DM_NVN_MISSING_KEYS'] = rd / 'shader_missing.txt'   # for the play runs only, so set after the prebuild above: what that tool loads is not what the game asked for
     q = lambda v: shlex.quote(str(v))

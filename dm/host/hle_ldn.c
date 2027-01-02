@@ -480,8 +480,10 @@ typedef struct {
 
 static void ldn_ap_broadcast_sync(ldn_client clients[LDN_MAX_CLIENTS], const ldn_netinfo *snap) {
     for (int i = 0; i < LDN_MAX_CLIENTS; i++) {
-        if (clients[i].fd >= 0 && clients[i].accepted)
-            (void)ldn_send_tcp(clients[i].fd, LDN_PKT_SYNC, snap, sizeof *snap, 0);
+        // A station that did not take the Sync is out of step with the room, and its full socket would hold up the later ones too: end its
+        // connection, and the next poll removes it and tells the others.
+        if (clients[i].fd >= 0 && clients[i].accepted && ldn_send_tcp(clients[i].fd, LDN_PKT_SYNC, snap, sizeof *snap, 0) < 0)
+            (void)shutdown(clients[i].fd, SHUT_RDWR);
     }
 }
 
@@ -941,8 +943,10 @@ static Result ldn_create_network(ldn_ctx *ctx, const ldn_netcfg *cfg, const ldn_
     dm_host_mutex_lock(&ctx->mu);
     if (ctx->state != LDN_AP) { pthread_mutex_unlock(&ctx->mu); return LDN_RES_INVALID_STATE; }
 
-    int tcp_fd = socket(AF_INET, SOCK_STREAM, 0);
-    int udp_fd = socket(AF_INET, SOCK_DGRAM, 0);
+    int tcp_fd, udp_fd, collisions = 0;
+bind_pair:
+    tcp_fd = socket(AF_INET, SOCK_STREAM, 0);
+    udp_fd = socket(AF_INET, SOCK_DGRAM, 0);
     if (tcp_fd < 0 || udp_fd < 0) {
         if (tcp_fd >= 0) close(tcp_fd);
         if (udp_fd >= 0) close(udp_fd);
@@ -975,7 +979,11 @@ static Result ldn_create_network(ldn_ctx *ctx, const ldn_netcfg *cfg, const ldn_
     }
     bind_addr.sin_port = bound.sin_port;
     if (bind(udp_fd, (const struct sockaddr *)&bind_addr, sizeof bind_addr) < 0) {
+        int err = errno;
         close(tcp_fd); close(udp_fd);
+        // Port zero in loopback tests lets TCP choose a port, which may already be occupied on UDP.
+        // Pick a new pair only for that collision. The LAN protocol requires its fixed port.
+        if (!want_port && err == EADDRINUSE && ++collisions < 8) goto bind_pair;
         pthread_mutex_unlock(&ctx->mu);
         return RES_FAIL;
     }

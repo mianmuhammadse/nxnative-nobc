@@ -90,6 +90,13 @@
 - **Check:** `test_nsp_nup` covers survey, disk sizing and image packing with two program directories and a separate add-on.
 - **Found on:** [Xenoblade Chronicles 3 – Nintendo Switch 2 Edition](../../dm/games/040074F013262001/README.md), 3.0.0, program 1.
 
+### Unpacking a NUP shows a bare byte count
+
+- **Symptom:** `unpack v0 · unpacking` shows a number such as `8,284,518,369` without a unit, total or percentage. In `--progress json` the count has an empty `unit` and a null `total`.
+- **Cause:** `extract_nup` gave the estimated size to the stage. Starting a step clears the counters, and the poll of `RomFS.img.part` supplied only the number of bytes written. The estimate included the other programs, but the counter stopped when the first image finished.
+- **Fix:** pass the byte unit and the estimate from the disk space check to the `unpacking` step (keeping `checking the image` indeterminate). For NUPs and dump folders, add the sizes of the completed images to the bytes written so far in the current one.
+- **Found on:** [Mario Kart World](../../dm/games/0400C3F00006E000/README.md) 1.8.0 on the Mac.
+
 ### A completed build still needs its original package or NUP
 
 - **Symptom:** after a successful build, removing the original NSPs or NUP saves tens of gigabytes, but the next `build_ipa_from_nsp.py` run asks for `prod.keys` or reports no package. The build already holds the complete `extract/v*/ExeFS` and `RomFS.img` that the game runs from.
@@ -313,12 +320,26 @@
 - **Fix:** `metallib()` runs from the files' common folder with relative paths and an absolute output path, so the command length no longer depends on the work folder's name.
 - **Found on:** [Super Mario Galaxy](../../dm/games/010099C022B96000/README.md), with its dump in a folder named after both games of the cartridge. Applies to every Vulkan game's shader step.
 
+### The build keeps showing the same ETA
+
+- **Symptom:** the rewrite still shows `ETA 0:06` at 31, 61 and 91 seconds, with three of four modules finished. The last module finishes at 119 seconds.
+- **Cause:** `Progress._eta` projected the time left at the last count. Redrawing the line reused that value, and polling the same count could move the sample time forward without any work finishing.
+- **Fix:** sample changes in the count, subtract the time since the last change and hide the estimate once its predicted finish passes or its last sample is a minute old. The next count can give a new estimate. JSON sends a single `eta: null` update when the estimate expires.
+- **Found on:** [Mario Kart World](../../dm/games/0400C3F00006E000/README.md#found-on-this-game) 1.8.0, Mac development build on an M5 Pro.
+
 ### Pipeline compilation estimates hours until the merge
 
 - **Symptom:** after 11 of 293 batches the build estimated 2 h 29 min until the merge. The remaining batches took 14 min 36 s, and concurrent compute workers occasionally glued two status lines together, dropping ready counts.
 - **Cause:** `pso_offline.py` numbered the 35 serial render batches (up to 1,000 bases each) and 258 parallel compute batches (up to 16 pipelines each) in one `1..293` sequence, so `Progress._eta` projected the slow render-batch rate across all compute batches; worker threads in `ThreadPoolExecutor` also called unsynchronized `print(..., flush=True)`, interleaving text before newlines.
 - **Fix:** `pso_offline.py` now writes concurrent worker lines atomically under a lock (`_say`) and reports `render batch` and `compute batch` counts separately. `PsoLines` maps them to `<arch>: render` and `<arch>: compute` steps (restarting the count and ETA for compute), and `Progress._line` drops `unit` on narrow terminals before clipping the ETA.
 - **Found on:** [Ocarina of Time](../../dm/games/0400486024DEC000/README.md#found-on-this-game) v131072 on an M5 ([PR #4237](https://github.com/seedds/nxnative/pull/4237)). Checked in `dm/tools/tests/test_pso_offline.py` and `dm/tools/tests/test_nsp_progress.py`.
+
+### Pipeline prebuild shows only elapsed time on the Mac
+
+- **Symptom:** `Pipeline prebuild · building` keeps reporting elapsed time with no count, even as `logs/pso_prebuild.log` reports progress.
+- **Cause:** the Mac development build (`--platform mac`) saved the host's output without forwarding its shader pair and prewarm counts to the progress display.
+- **Fix:** `mac_run` reads the totals, intermediate counts and completion lines as the host prints them. The `building` step counts pairs. The `prewarming` step starts a new count and ETA in lines. A cached build can skip the pairs, and an empty prewarm list is ignored.
+- **Found on:** [Mario Kart World](../../dm/games/0400C3F00006E000/README.md#found-on-this-game) 1.8.0 on an M5 Pro ([PR #4694](https://github.com/seedds/nxnative/pull/4694)). A single worker took 32 min 24 s for 9,591 pairs and 14,189 prewarm lines. Checked in `dm/tools/tests/test_nsp_progress.py`.
 
 ### The shader step stands at 99% after the last shader
 
@@ -572,6 +593,13 @@
 - **Fix:** `smash_arc.files` distinguishes the wrapper from the raw table before decompression; `v1_files` follows the launch directory/data graph, redirects and regional variants. Data records with bit 27 set refer to the appended shared-data array by their low 24 bits; shared-directory ranges locate their real offsets. Using the original directory instead can read only a prefix of an unrelated zstd frame. The reader bounds tables and file ranges and rejects redirect cycles. The basic structural layout was cross-checked with [ArcCross's launch-format reader](https://github.com/Ploaj/ArcCross/blob/master/ArcCross/ARC.cs); the shared-data references were verified against the archive. No game build addresses select it. Both NRO collection and shader splitting use the same reader.
 - **Check:** `dm/tools/tests/test_smash_arc.py` covers launch regional files, redirect deduplication, shared-data resolution, invalid shared/redirect/bounds/region rejections, compressed current-table parity, and end-to-end `nro_collect.py` collection. On base game 1.0.0 ([PR #4141](https://github.com/seedds/nxnative/pull/4141), M4 Pro, macOS 27.2.1): rewrote `main`, `subsdk0`, `sdk` and 84 NROs, prepared 27,689/27,689 Mac shaders, and completed a 2:30 match on Mac.
 - **Found on:** [Super Smash Bros. Ultimate](../../dm/games/01006A800016E000/README.md#found-on-this-game), base game 1.0.0.
+
+### A Mac variant launcher cannot enter the run folder
+
+- **Symptom:** the 60 fps `.command` exits with `cd: …_build/run: No such file or directory` before the host starts.
+- **Cause:** `--platform mac` creates `run/save` and `run/temp` in `mac_run`. The `mac-app` path returns before that step. Both variant launchers assumed those folders already existed.
+- **Fix:** `prepare_acnh_60.py` and `prepare_ff7_60.py` create both folders when writing the launcher. Existing saves stay in place. The packaged app keeps its own save in Application Support.
+- **Found on:** [Animal Crossing: New Horizons](../../dm/games/01006F8002326000/README.md#mac) ([#4774](https://github.com/seedds/nxnative/issues/4774)). The [FINAL FANTASY VII](../../dm/games/0100A5B00BDC6000/README.md#optional-native-60-fps-on-mac) launcher used the same command.
 
 ## Diagnostic reports
 

@@ -101,7 +101,7 @@ class BackslashZip(unittest.TestCase):
             with zipfile.ZipFile(p, 'w') as z:
                 z.writestr('tile0_0.raw', struct.pack('<II', 64, 64) + bytes(64 * 64 * 3))
                 z.writestr('tile0_1.raw', struct.pack('<II', 64, 64) + bytes(12))
-            with patch.object(ss, 'scan_blob') as scan:
+            with patch.object(ss._blob, 'scan_blob') as scan:
                 ss.zip_shaders(p, p.name, ['tile0_0.raw', 'tile0_1.raw'], [])
                 self.assertEqual(scan.call_count, 1)
                 self.assertTrue(scan.call_args.args[1].endswith('/tile0_1.raw'))
@@ -147,7 +147,7 @@ class BackslashZip(unittest.TestCase):
         raw = bytes(d)
         with self.assertRaises(NotImplementedError):
             zipfile.ZipFile(io.BytesIO(raw))
-        with ss.open_zip(io.BytesIO(raw)) as z, patch.object(ss, 'oodle', return_value=payload) as mock_oodle:
+        with ss.open_zip(io.BytesIO(raw)) as z, patch.object(ss._comp, 'oodle', return_value=payload) as mock_oodle:
             self.assertEqual(ss.zip_member(z, 'Shaders/a.ext', False), payload)
             mock_oodle.assert_called_once_with(fake_oodle, len(payload))
             self.assertEqual(ss.zip_member(z, 'empty.txt', False), b'')
@@ -174,7 +174,7 @@ class Cpck(unittest.TestCase):
         r1, code1, ctl1 = record()
         r2, code2, ctl2 = record(ncode=0x200)
         for packed in (True, False):
-            with self.subTest(packed=packed), patch.object(ss, 'glslc_stage', return_value='ps'), patch.object(ss, 'check', return_value=None):
+            with self.subTest(packed=packed), patch.object(ss._glslc, 'glslc_stage', return_value='ps'), patch.object(ss._fmt, 'check', return_value=None):
                 out = ss.cpck_shaders(cpck([(0x0a706f21, r1), (0x960e41c0, r2)], packed), 'x.fxcb')
                 self.assertEqual([(k, st, bytes(c), bytes(co)) for k, st, c, co in out],
                                  [('x.fxcb#CPCK0a706f21', 'ps', ctl1, code1), ('x.fxcb#CPCK960e41c0', 'ps', ctl2, code2)])
@@ -182,7 +182,7 @@ class Cpck(unittest.TestCase):
     def test_scan_blob_reads_cpck(self):
         r, _, _ = record()
         out = []
-        with patch.object(ss, 'glslc_stage', return_value='vs'), patch.object(ss, 'check', return_value=None):
+        with patch.object(ss._glslc, 'glslc_stage', return_value='vs'), patch.object(ss._fmt, 'check', return_value=None):
             ss.scan_blob(cpck([(1, r)]), 'y.fxcb', out)
         self.assertEqual([k for k, *_ in out], ['y.fxcb#CPCK00000001'])
 

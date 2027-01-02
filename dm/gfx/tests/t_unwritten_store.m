@@ -245,6 +245,35 @@ static void open_pass_checks(id<MTLLibrary> lib) {
             wrong += !!memcmp(nv_memory + OUT_OFF + (y * PW + x) * 4, x < PW / 2 ? green : blue8, 4);
         CHECK(wrong == 0, "coalesced scissored ClearColor preserves pixels beside scissor after elided color load");
     }
+    // A 64-draw pass (> 32 draws / > 128 ops) that leaves depth/stencil unused still elides depth/stencil loads,
+    // while a 64-draw pass whose final draw uses depth keeps the depth load and produces exact pixels.
+    for (int use_last_depth = 0; use_last_depth < 2; use_last_depth++) {
+        const float blue[] = {0, 0, 1, 1}, grey[] = {.3f, .4f, .5f, .6f};
+        nv_begin(&nv_color, &nv_depth, PW); P(nvnCommandBufferClearColor)(&nv_cmd, 0, blue, 15); P(nvnCommandBufferClearDepthStencil)(&nv_cmd, .75f, 1, 0x2d, 0xff);
+        NVNcommandHandle h = nv_end(); nv_submit(1, &h); nv_finish();
+        nv_begin(&other_color, &other_depth, OTHER); P(nvnCommandBufferClearColor)(&nv_cmd, 0, grey, 15); P(nvnCommandBufferClearDepthStencil)(&nv_cmd, .2f, 1, 0x11, 0xff);
+        nv_state(1, 1, 1, NVN_DEPTH_FUNC_LESS, 0); nv_draw(&nv_red); h = nv_end(); nv_submit(1, &h); nv_finish();
+        nv_begin(&nv_color, &nv_depth, PW);
+        nv_state(1, 0, 0, NVN_DEPTH_FUNC_ALWAYS, 0);
+        for (int d = 0; d < 63; d++) nv_draw(&nv_red);
+        if (use_last_depth) { nv_state(1, 1, 0, NVN_DEPTH_FUNC_LESS, 0); nv_draw(&nv_green); }
+        else nv_draw(&nv_red);
+        h = nv_end();
+        uint64_t p0 = g_stat_pass, b0 = g_bw_load;
+        nv_submit(1, &h); nv_finish();
+        CHECK(g_stat_pass - p0 == 1, "64-draw pass stays in one render pass");
+        if (!use_last_depth) {
+            CHECK(g_bw_load - b0 == PBYTES, "64-draw pass without depth/stencil use elides depth/stencil loads");
+            nv_begin(&nv_color, &nv_depth, PW); nv_state(1, 1, 0, NVN_DEPTH_FUNC_LESS, 0); nv_draw(&nv_green); h = nv_end(); nv_submit(1, &h); nv_finish();
+        } else {
+            CHECK(g_bw_load - b0 == PBYTES + (uint64_t)PW * PH * 4, "64-draw pass whose 64th draw tests depth keeps depth load");
+        }
+        const NVNcopyRegion region = {0, 0, 0, PW, PH, 1};
+        P(nvnCommandBufferBeginRecording)(&nv_cmd); P(nvnCommandBufferCopyTextureToBuffer)(&nv_cmd, &nv_color, NULL, &region, nv_out, 0); h = nv_end(); nv_submit(1, &h); nv_finish();
+        static const uint8_t green[4] = {0, 255, 0, 255};
+        int wrong = 0; for (int i = 0; i < PW * PH; i++) wrong += !!memcmp(nv_memory + OUT_OFF + i * 4, green, 4);
+        CHECK(wrong == 0, "64-draw pass preserves/uses DRAM depth accurately");
+    }
 }
 static result run(int mode) { return run_then(mode, NOTHING); }
 int main(int argc,char **argv) { @autoreleasepool {
@@ -334,7 +363,7 @@ int main(int argc,char **argv) { @autoreleasepool {
 
                 mtl_exec((const uint8_t *)&list1);
                 CHECK(g_enc != nil && mtl_sub_can_coalesce(0), "list1 leaves pass open and coalescable");
-                mtl_sub_coalesce_step(0, 1, 0);
+                mtl_sub_coalesce_step(0, 1, 0, 1);
                 mtl_exec((const uint8_t *)&list2);
             } else {
                 // Single list with a zero-sized direct OP_DISPATCH mid-pass (no-op that leaves g_enc open).
@@ -438,6 +467,135 @@ int main(int argc,char **argv) { @autoreleasepool {
             }
         }
 
+        // Verify pass_draw_used_mask_shaders ignores fs->rf.nfc (Merge-B candidates only touch attachments written in-pass)
+        // and pass_unused_load_mask tracks active_mask across rt_leads (leading-target subset drops trailing unused slot).
+        {
+            static uint64_t f_u = 1500; mtl_set_frame(++f_u);
+            tex_t color2 = color; color2.serial = 99515;
+            MTLTextureDescriptor *cd2 = tex_desc(&color2, 0); cd2.usage |= MTLTextureUsageRenderTarget;
+            id<MTLTexture> mc2 = [g_dev newTextureWithDescriptor:cd2];
+            res_add(mc2); mtl_tex_init(&color2); serial_put(color2.serial, mc2);
+
+            state_reset(); memset(&R, 0, sizeof R); mtl_sub_begin(); seed();
+            // Seed color2 to blue (0,0,255,255)
+            R.rt = (p_set_rt){.n = 1, .color = {&color2}}; R.has_rt = 1; R.clear_c[0] = 1; R.cc[0] = MTLClearColorMake(0, 0, 1, 1);
+            rp_flush();
+            S.ds = (ds_st){0};
+            // Bind 2 colors (color, color2); first draw uses fs with nfc=3 writing only color0; then set_rt n=1 (rt_leads) + draw with program writing color0&1 (color1 unbound -> inactive).
+            prog_t nfc_prog = {.serial = 99516};
+            NvProg *np_ = [NvProg new]; np_->sh[0] = pr->sh[0]; np_->sh[1] = [NvShader new];
+            np_->sh[1]->fn = pr->sh[1]->fn; np_->sh[1]->stage = 1;
+            np_->sh[1]->rf.color_known = 1; np_->sh[1]->rf.color_mask = 1; np_->sh[1]->rf.nfc = 3;
+            serial_put(nfc_prog.serial, np_);
+
+            prog_t both_prog = {.serial = 99517};
+            NvProg *bp_ = [NvProg new]; bp_->sh[0] = pr->sh[0]; bp_->sh[1] = [NvShader new];
+            bp_->sh[1]->fn = pr->sh[1]->fn; bp_->sh[1]->stage = 1;
+            bp_->sh[1]->rf.color_known = 1; bp_->sh[1]->rf.color_mask = 1; bp_->sh[1]->rf.nfc = 2;
+            serial_put(both_prog.serial, bp_);
+
+            struct {
+                op_hdr rt0_h; p_set_rt rt0;
+                op_hdr pr0_h; p_bind_program pr0;
+                op_hdr d0_h;  p_draw d0;
+                op_hdr rt1_h; p_set_rt rt1;
+                op_hdr pr1_h; p_bind_program pr1;
+                op_hdr d1_h;  p_draw d1;
+                op_hdr end;
+            } code = {0};
+            code.rt0_h = (op_hdr){OP_SET_RT, sizeof(op_hdr) + sizeof(p_set_rt)};
+            code.rt0 = (p_set_rt){.n = 2, .color = {&color, &color2}};
+            code.pr0_h = (op_hdr){OP_BIND_PROGRAM, sizeof(op_hdr) + sizeof(p_bind_program)};
+            code.pr0 = (p_bind_program){&nfc_prog, 3};
+            code.d0_h = (op_hdr){OP_DRAW, sizeof(op_hdr) + sizeof(p_draw)};
+            code.d0 = (p_draw){NVN_DRAW_PRIMITIVE_TRIANGLES, 0, 3, 1, 0, 0};
+            code.rt1_h = (op_hdr){OP_SET_RT, sizeof(op_hdr) + sizeof(p_set_rt)};
+            code.rt1 = (p_set_rt){.n = 1, .color = {&color}};
+            code.pr1_h = (op_hdr){OP_BIND_PROGRAM, sizeof(op_hdr) + sizeof(p_bind_program)};
+            code.pr1 = (p_bind_program){&both_prog, 3};
+            code.d1_h = (op_hdr){OP_DRAW, sizeof(op_hdr) + sizeof(p_draw)};
+            code.d1 = (p_draw){NVN_DRAW_PRIMITIVE_TRIANGLES, 0, 3, 1, 0, 0};
+            code.end = (op_hdr){OP_END, sizeof(op_hdr)};
+            uint64_t lb = g_bw_load, p0 = g_stat_pass;
+            mtl_exec((const uint8_t *)&code);
+            rp_end();
+            uint64_t loaded = g_bw_load - lb;
+            CHECK(g_stat_pass == p0 + 1, "rt_leads subset draw with unused trailing slot stays in one pass");
+            CHECK(loaded == 256, "unused trailing color1 load elided despite fs->rf.nfc > 0 and rt_leads subset draw (only color0 loaded)");
+            // Also verify active_mask on rt_leads: if d1 writes slot 1 (color_mask=3), rt_sub_check splits before d1,
+            // and pass 1 still elides unused color1 (only color0 loaded in pass 1 and pass 2 = 512 B, never color1).
+            bp_->sh[1]->rf.color_mask = 3;
+            uint64_t lb2 = g_bw_load, p1 = g_stat_pass;
+            mtl_exec((const uint8_t *)&code);
+            rp_end();
+            CHECK(g_stat_pass == p1 + 2 && g_bw_load - lb2 == 512, "rt_leads active_mask elides unused color1 on pass 1 even when rt_sub_check splits on d1");
+            id<MTLBuffer> rb2 = [g_dev newBufferWithLength:256 options:MTLResourceStorageModeShared];
+            [blit() copyFromTexture:mc2 sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(0,0,0) sourceSize:MTLSizeMake(8,8,1) toBuffer:rb2 destinationOffset:0 destinationBytesPerRow:32 destinationBytesPerImage:256];
+            CHECK(mtl_wait(mtl_sub_commit(), 5000000000ull), "rt_leads unused load elision submission completes");
+            const uint8_t *px2 = rb2.contents;
+            int all_blue = 1; for (int i = 0; i < 64; i++) all_blue &= (px2[4*i]==0 && px2[4*i+1]==0 && px2[4*i+2]==255 && px2[4*i+3]==255);
+            CHECK(all_blue, "elided trailing color1 preserves its blue pixels in DRAM");
+            mtl_tex_release(&color2);
+        }
+
+        // Verify depth bit 8 load elision on fullscreen-triangle first draw (dt=1, dw=1, df=ALWAYS) and fs_tri_z_ubo Z range checking.
+        {
+            void *zpool = NULL;
+            if (posix_memalign(&zpool, (size_t)getpagesize(), 4096)) abort();
+            memset(zpool, 0, 4096);
+            mtl_pool_add(zpool, 4096);
+            float *zub = (float *)zpool;
+
+            NSDictionary *fzu_json = @{
+                @"route": @"B", @"bindings": @[], @"vertex_inputs": @[],
+                @"raster": @{@"fs_tri": @(1 | 2), @"fs_tri_z_ubo": @[@0, @8, @1.0, @1]},
+            };
+            prog_t fzu_prog = {.serial = 99518};
+            NvProg *fzp = [NvProg new]; fzp->sh[0] = [NvShader new]; fzp->sh[1] = pr->sh[1];
+            fzp->sh[0]->fn = pr->sh[0]->fn; fzp->sh[0]->stage = 0; fzp->sh[0]->depth_zero = 1;
+            char rerr[128] = "";
+            CHECK(nvn_refl_from_json(fzu_json, &fzp->sh[0]->rf, rerr, sizeof rerr) == 0 && (fzp->sh[0]->rf.fs_tri_z_ubo & 3u) == 3u,
+                  "nvn_refl_from_json parses fs_tri_z_ubo");
+            serial_put(fzu_prog.serial, fzp);
+
+            // v=0: depth-only fullscreen tri with dt=1 dw=1 df=ALWAYS -> elides depth load and overwrites depth (0.5)
+            // v=1: fs_tri_z_ubo with UBO z=0.5 (in [0,1]) -> elides color+depth loads
+            // v=2: fs_tri_z_ubo with UBO z=2.0 (out of [0,1], depth_clamp=0) -> keeps color+depth loads
+            for (int v = 0; v < 3; v++) {
+                static uint64_t fz_id = 1600; mtl_set_frame(++fz_id);
+                state_reset(); memset(&R, 0, sizeof R); mtl_sub_begin(); seed();
+                S.ds = (ds_st){.dt = 1, .dw = 1, .df = NVN_DEPTH_FUNC_ALWAYS};
+                zub[2] = v == 2 ? 2.0f : 0.5f;
+                S.ubo[0][0] = (p_bind_buf){.stage = 0, .index = 0, .addr = (uint64_t)(uintptr_t)zub, .size = 64};
+                S.ubo_set[0] = 1;
+                struct { op_hdr rt_h; p_set_rt rt; op_hdr pr_h; p_bind_program pr; op_hdr draw_h; p_draw draw; op_hdr end; } code = {0};
+                code.rt_h = (op_hdr){OP_SET_RT, sizeof(op_hdr) + sizeof(p_set_rt)};
+                code.rt = v == 0 ? (p_set_rt){.n = 0, .depth = &depth} : (p_set_rt){.n = 1, .color = {&color}, .depth = &depth};
+                code.pr_h = (op_hdr){OP_BIND_PROGRAM, sizeof(op_hdr) + sizeof(p_bind_program)};
+                code.pr = (p_bind_program){v == 0 ? &fs_prog : &fzu_prog, 3};
+                code.draw_h = (op_hdr){OP_DRAW, sizeof(op_hdr) + sizeof(p_draw)};
+                code.draw = (p_draw){NVN_DRAW_PRIMITIVE_TRIANGLES, 0, 3, 1, 0, 0};
+                code.end = (op_hdr){OP_END, sizeof(op_hdr)};
+                uint64_t lb = g_bw_load;
+                mtl_exec((const uint8_t *)&code);
+                rp_end();
+                uint64_t loaded = g_bw_load - lb;
+                id<MTLBuffer> db = [g_dev newBufferWithLength:256 options:MTLResourceStorageModeShared];
+                [blit() copyFromTexture:tex_mtl(&depth) sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(0,0,0) sourceSize:MTLSizeMake(8,8,1) toBuffer:db destinationOffset:0 destinationBytesPerRow:32 destinationBytesPerImage:256 options:MTLBlitOptionDepthFromDepthStencil];
+                CHECK(mtl_wait(mtl_sub_commit(), 5000000000ull), "depth cover / fs_tri_z_ubo submission completes");
+                const float *dp = db.contents;
+                int all_half = 1; for (int i = 0; i < 64; i++) all_half &= (dp[i] == .5f);
+                if (v == 0) {
+                    CHECK(loaded == 0 && all_half, "depth-only fullscreen draw (dt=1 dw=1 df=ALWAYS) elides depth load and overwrites depth");
+                } else if (v == 1) {
+                    CHECK(loaded == 0 && all_half, "fs_tri_z_ubo with in-range UBO Z elides color and depth loads");
+                } else {
+                    CHECK(loaded == 512, "fs_tri_z_ubo with out-of-range UBO Z keeps color and depth loads");
+                }
+            }
+            mtl_pool_del(zpool); free(zpool);
+        }
+
         // Verify stage-in / indexed pos_expr fullscreen load elision (UE5 FScreenPassVS pattern + quad strip + UBO hazard).
         id<MTLLibrary> pelib = [g_dev newLibraryWithSource:
             @"#include <metal_stdlib>\nusing namespace metal;\n"
@@ -497,7 +655,8 @@ int main(int argc,char **argv) { @autoreleasepool {
             // 1: UBO scale=0.5 (partial coverage) -> keeps load
             // 2: UBO pending GPU write hazard -> keeps load
             // 3: indexed fullscreen quad strip -> elides load
-            for (int variant = 0; variant < 4; variant++) {
+            // 4: indexed 3-vertex fullscreen triangle strip -> elides load
+            for (int variant = 0; variant < 5; variant++) {
                 static uint64_t f3 = 2000; mtl_set_frame(++f3);
                 state_reset(); memset(&R, 0, sizeof R); mtl_sub_begin(); seed();
                 S.ds = (ds_st){0};
@@ -517,7 +676,7 @@ int main(int argc,char **argv) { @autoreleasepool {
                 code.pr = (p_bind_program){&pe_prog, 3};
                 code.draw_h = (op_hdr){OP_DRAW_IDX, sizeof(op_hdr) + sizeof(p_draw_idx)};
                 code.draw = (p_draw_idx){
-                    .prim = variant == 3 ? NVN_DRAW_PRIMITIVE_TRIANGLE_STRIP : NVN_DRAW_PRIMITIVE_TRIANGLES,
+                    .prim = (variant == 3 || variant == 4) ? NVN_DRAW_PRIMITIVE_TRIANGLE_STRIP : NVN_DRAW_PRIMITIVE_TRIANGLES,
                     .itype = 1, .count = variant == 3 ? 4 : 3, .instances = 1,
                     .ibuf = (uint64_t)(uintptr_t)ib,
                 };
@@ -530,7 +689,7 @@ int main(int argc,char **argv) { @autoreleasepool {
                 [blit() copyFromTexture:tex_mtl(&color) sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(0,0,0) sourceSize:MTLSizeMake(8,8,1) toBuffer:rb destinationOffset:0 destinationBytesPerRow:32 destinationBytesPerImage:256];
                 CHECK(mtl_wait(mtl_sub_commit(), 5000000000ull), "pos_expr load elision submission completes");
                 const uint8_t *px = rb.contents;
-                if (variant == 0 || variant == 3) {
+                if (variant == 0 || variant == 3 || variant == 4) {
                     CHECK(loaded == 0, "opaque indexed pos_expr fullscreen draw elides color attachment load");
                     int all_red = 1; for (int i = 0; i < 64; i++) all_red &= (px[4*i]==255 && px[4*i+1]==0 && px[4*i+2]==0 && px[4*i+3]==255);
                     CHECK(all_red, "opaque indexed pos_expr fullscreen draw writes all 64 pixels");

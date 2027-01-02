@@ -839,6 +839,20 @@ t_vs_unit: t_vs_unit.m ../tools/dmsh_side.py ../tools/dmsh_pull.py ../tools/dmsh
 check_t_vs_unit: RUN_ENV = MTL_DEBUG_LAYER=1
 t_gpuarchiver: t_gpuarchiver.m ../nvn/nvn_gpuarchiver.h ../nvn/nvn_gpuarchiver.m
 	clang -O1 -g -Wall -fobjc-arc -o $@ t_gpuarchiver.m ../nvn/nvn_gpuarchiver.m -framework Foundation
+t_arch_file: t_arch_file.m ../nvn/nvn_arch_file.h ../nvn/nvn_arch_file.m
+	clang -O1 -g -Wall -fobjc-arc -o $@ t_arch_file.m ../nvn/nvn_arch_file.m -framework Foundation
+t_device: t_device.m ../nvn/nvn_device.h ../nvn/nvn_device.m
+	clang -O1 -g -Wall -fobjc-arc -I../../host -o $@ t_device.m ../nvn/nvn_device.m -framework Metal -framework Foundation
+t_mem: t_mem.m ../nvn/nvn_mem.h ../nvn/nvn_mem.m ../nvn/nvn_owner.h ../nvn/nvn_owner.m ../nvn/nvn_device.h ../nvn/nvn_device.m ../nvn/nvn_tex.c ../nvn/nvn_tex.h ../nvn/nvn_hmap.h ../nvn/nvn_obj.h $(GAME_H)
+	clang $(CFLAGS) -fobjc-arc -o $@ t_mem.m ../nvn/nvn_mem.m ../nvn/nvn_owner.m ../nvn/nvn_device.m ../nvn/nvn_tex.c -framework Metal -framework Foundation
+t_shader: t_shader.m ../nvn/nvn_shader.h ../nvn/nvn_shader.m ../nvn/nvn_live.inc ../nvn/nvn_refl.h ../nvn/nvn_refl.m ../nvn/dmsh_chain.c ../nvn/nvn_mem.h ../nvn/nvn_mem.m ../nvn/nvn_owner.h ../nvn/nvn_owner.m ../nvn/nvn_device.h ../nvn/nvn_device.m ../nvn/nvn_tex.c ../nvn/nvn_tex.h ../nvn/nvn_hmap.h ../nvn/nvn_obj.h ../../host/game_profile.c $(GAME_H)
+	clang $(CFLAGS) -fobjc-arc -o $@ t_shader.m ../nvn/nvn_shader.m ../nvn/nvn_refl.m ../nvn/dmsh_chain.c ../nvn/nvn_mem.m ../nvn/nvn_owner.m ../nvn/nvn_device.m ../nvn/nvn_tex.c ../../host/game_profile.c -framework Metal -framework Foundation
+t_tex_mtl: t_tex_mtl.m ../nvn/nvn_tex_mtl.h ../nvn/nvn_tex_mtl.m ../nvn/nvn_mem.h ../nvn/nvn_mem.m ../nvn/nvn_owner.h ../nvn/nvn_owner.m ../nvn/nvn_device.h ../nvn/nvn_device.m ../nvn/nvn_dirty.c ../nvn/nvn_dirty.h ../nvn/nvn_tex.c ../nvn/nvn_tex.h ../tex/nvn_fmt_mtl.c ../tex/nvn_deswizzle.c ../nvn/nvn_hmap.h ../nvn/nvn_obj.h ../../host/crash.c $(GAME_H)
+	clang $(CFLAGS) -fobjc-arc -o $@ t_tex_mtl.m ../nvn/nvn_tex_mtl.m ../nvn/nvn_mem.m ../nvn/nvn_owner.m ../nvn/nvn_device.m ../nvn/nvn_dirty.c ../nvn/nvn_tex.c ../tex/nvn_fmt_mtl.c ../tex/nvn_deswizzle.c ../../host/crash.c -framework Metal -framework Foundation
+t_pso: t_pso.m ../nvn/nvn_pso.h ../nvn/nvn_pso.m ../nvn/nvn_pso_skey.h ../nvn/nvn_shader.h ../nvn/nvn_shader.m ../nvn/nvn_live.inc ../nvn/nvn_tex_mtl.h ../nvn/nvn_tex_mtl.m ../nvn/nvn_mem.h ../nvn/nvn_mem.m ../nvn/nvn_owner.h ../nvn/nvn_owner.m ../nvn/nvn_device.h ../nvn/nvn_device.m ../nvn/nvn_arch_file.h ../nvn/nvn_arch_file.m ../nvn/nvn_arch_trim.h ../nvn/nvn_arch_trim.c ../nvn/nvn_gpuarchiver.h ../nvn/nvn_gpuarchiver.m ../nvn/nvn_refl.h ../nvn/nvn_refl.m ../nvn/dmsh_chain.c ../nvn/nvn_dirty.c ../nvn/nvn_dirty.h ../nvn/nvn_tex.c ../nvn/nvn_tex.h ../tex/nvn_fmt_mtl.c ../tex/nvn_deswizzle.c ../nvn/nvn_hmap.h ../nvn/nvn_obj.h ../../host/game_profile.c ../../host/crash.c $(GAME_H)
+	clang $(CFLAGS) -fobjc-arc -o $@ t_pso.m ../nvn/nvn_pso.m ../nvn/nvn_shader.m ../nvn/nvn_tex_mtl.m ../nvn/nvn_mem.m ../nvn/nvn_owner.m ../nvn/nvn_device.m ../nvn/nvn_arch_file.m ../nvn/nvn_arch_trim.c ../nvn/nvn_gpuarchiver.m ../nvn/nvn_refl.m ../nvn/dmsh_chain.c ../nvn/nvn_dirty.c ../nvn/nvn_tex.c ../tex/nvn_fmt_mtl.c ../tex/nvn_deswizzle.c ../../host/game_profile.c ../../host/crash.c -framework Metal -framework Foundation -lz
+t_present: t_present.m ../nvn/nvn_present.h ../nvn/nvn_present.m ../nvn/nvn_fg.inc ../nvn/nvn_pso.h ../nvn/nvn_pso.m ../nvn/nvn_pso_skey.h ../nvn/nvn_shader.h ../nvn/nvn_shader.m ../nvn/nvn_live.inc ../nvn/nvn_tex_mtl.h ../nvn/nvn_tex_mtl.m ../nvn/nvn_mem.h ../nvn/nvn_mem.m ../nvn/nvn_owner.h ../nvn/nvn_owner.m ../nvn/nvn_device.h ../nvn/nvn_device.m ../nvn/nvn_arch_file.h ../nvn/nvn_arch_file.m ../nvn/nvn_arch_trim.h ../nvn/nvn_arch_trim.c ../nvn/nvn_gpuarchiver.h ../nvn/nvn_gpuarchiver.m ../nvn/nvn_refl.h ../nvn/nvn_refl.m ../nvn/dmsh_chain.c ../nvn/nvn_dirty.c ../nvn/nvn_dirty.h ../nvn/nvn_tex.c ../nvn/nvn_tex.h ../tex/nvn_fmt_mtl.c ../tex/nvn_deswizzle.c ../nvn/nvn_hmap.h ../nvn/nvn_obj.h ../nvn/nvn_link_drain.h ../nvn/nvn_link_latch.h ../nvn/nvn_gpu_keep.h ../nvn/nvn_present_history.h ../../host/front.h ../../host/front_mac_present.h ../../host/game_profile.c ../../host/crash.c $(GAME_H)
+	clang $(CFLAGS) -fobjc-arc -o $@ t_present.m ../nvn/nvn_present.m ../nvn/nvn_pso.m ../nvn/nvn_shader.m ../nvn/nvn_tex_mtl.m ../nvn/nvn_mem.m ../nvn/nvn_owner.m ../nvn/nvn_device.m ../nvn/nvn_arch_file.m ../nvn/nvn_arch_trim.c ../nvn/nvn_gpuarchiver.m ../nvn/nvn_refl.m ../nvn/dmsh_chain.c ../nvn/nvn_dirty.c ../nvn/nvn_tex.c ../tex/nvn_fmt_mtl.c ../tex/nvn_deswizzle.c ../../host/game_profile.c ../../host/crash.c -framework Metal -framework MetalFX -framework Foundation -framework QuartzCore -framework ImageIO -framework CoreGraphics -framework UniformTypeIdentifiers -lz
 t_pso_archive: $(OBJ_DIR)/t/t_pso_archive.m.o $(OBJ_DIR)/up2/host/hle_lifecycle.c.o $(MTL_T_OBJ) | t_gpuarchiver
 	clang $(CFLAGS) -fobjc-arc -o $@ $^ $(FW)
 .PHONY: check_t_pso_archive
@@ -943,8 +957,8 @@ t_compressed_copy: $(OBJ_DIR)/t/t_compressed_copy.m.o $(MTL_T_NOHLE_OBJ)
 check_t_compressed_copy: t_compressed_copy
 	DM_NVN_ENC_THREAD=0 MTL_DEBUG_LAYER=1 ./t_compressed_copy
 	DM_NVN_ENC_THREAD=1 MTL_DEBUG_LAYER=1 ./t_compressed_copy
-	DM_NVN_ENC_THREAD=0 MTL_SHADER_VALIDATION=1 MTL_SHADER_VALIDATION_REPORT_TO_STDERR=1 MTL_SHADER_VALIDATION_FAIL_MODE=abort ./t_compressed_copy
-	DM_NVN_ENC_THREAD=1 MTL_SHADER_VALIDATION=1 MTL_SHADER_VALIDATION_REPORT_TO_STDERR=1 MTL_SHADER_VALIDATION_FAIL_MODE=abort ./t_compressed_copy
+	DM_NVN_ENC_THREAD=0 MTL_SHADER_VALIDATION=1 MTL_SHADER_VALIDATION_REPORT_TO_STDERR=1 MTL_SHADER_VALIDATION_ABORT_ON_FAULT=1 ./t_compressed_copy
+	DM_NVN_ENC_THREAD=1 MTL_SHADER_VALIDATION=1 MTL_SHADER_VALIDATION_REPORT_TO_STDERR=1 MTL_SHADER_VALIDATION_ABORT_ON_FAULT=1 ./t_compressed_copy
 
 t_copy_alias: $(OBJ_DIR)/t/t_copy_alias.m.o $(MTL_T_NOHLE_OBJ)
 	clang $(CFLAGS) -fobjc-arc -o $@ $^ $(FW)
@@ -969,6 +983,14 @@ t_keysnap: $(OBJ_DIR)/t/t_keysnap.m.o $(MTL_T_OBJ)
 check_t_keysnap: t_keysnap
 	MTL_DEBUG_LAYER=1 DM_NVN_ENC_THREAD=0 ./t_keysnap
 	MTL_DEBUG_LAYER=1 DM_NVN_ENC_THREAD=1 ./t_keysnap
+t_texdump: $(OBJ_DIR)/t/t_texdump.m.o $(MTL_T_OBJ)
+	clang $(CFLAGS) -fobjc-arc -o $@ $^ $(FW)
+.PHONY: check_t_texdump
+check_t_texdump: t_texdump
+	./t_texdump
+	MTL_DEBUG_LAYER=1 ./t_texdump --metal
+	MTL_DEBUG_LAYER=1 DM_NVN_FACE_MERGE=0 ./t_texdump --metal
+	MTL_DEBUG_LAYER=1 DM_NVN_FACE_SPLIT=0 DM_NVN_SLICE_MERGE=0 ./t_texdump --metal
 check_t_pfv: RUN_ENV = MTL_DEBUG_LAYER=1
 t_integer_blend: $(OBJ_DIR)/t/t_integer_blend.m.o $(MTL_T_OBJ)
 	clang $(CFLAGS) -fobjc-arc -o $@ $^ $(FW)
@@ -1052,8 +1074,8 @@ t_dead_targets: $(OBJ_DIR)/t/t_dead_targets.m.o $(MTL_T_OBJ)
 check_t_dead_targets: RUN_ENV = MTL_DEBUG_LAYER=1
 check_t_alias_takeover: RUN_ENV = MTL_DEBUG_LAYER=1
 # The resource owner alone: nvn_owner.m (and the texture layouts it sizes shared entries with) with this test's stand-ins for the replay layer's hooks, no nvn_mtl.m
-t_serial_owner: t_serial_owner.m ../nvn/nvn_owner.m ../nvn/nvn_owner.h ../nvn/nvn_tex.c ../nvn/nvn_tex.h ../nvn/nvn_hmap.h ../nvn/nvn_obj.h $(GAME_H)
-	clang $(CFLAGS) -fobjc-arc -o $@ t_serial_owner.m ../nvn/nvn_owner.m ../nvn/nvn_tex.c -framework Metal -framework Foundation
+t_serial_owner: t_serial_owner.m ../nvn/nvn_owner.m ../nvn/nvn_owner.h ../nvn/nvn_device.m ../nvn/nvn_device.h ../nvn/nvn_tex.c ../nvn/nvn_tex.h ../nvn/nvn_hmap.h ../nvn/nvn_obj.h $(GAME_H)
+	clang $(CFLAGS) -fobjc-arc -o $@ t_serial_owner.m ../nvn/nvn_owner.m ../nvn/nvn_device.m ../nvn/nvn_tex.c -framework Metal -framework Foundation
 t_partial_upload: $(OBJ_DIR)/t/t_partial_upload.m.o $(MTL_T_OBJ)
 	clang $(CFLAGS) -fobjc-arc -o $@ $^ $(FW)
 check_t_partial_upload: RUN_ENV = MTL_DEBUG_LAYER=1
@@ -1190,6 +1212,13 @@ check_t_vk_dontcare: RUN_ENV = MTL_DEBUG_LAYER=1 MTL_DEBUG_LAYER_VALIDATE_LOAD_A
 t_vk_subpass: t_vk_subpass.m ../vk/hle_vk.m $(MTL_T_DEP)
 	clang $(CFLAGS) -I../../third_party/vulkan-headers/include -fobjc-arc -o $@ t_vk_subpass.m $(MTL_T_SRC) ../nvn/nvn_mtl.m $(FW)
 check_t_vk_subpass: RUN_ENV = MTL_DEBUG_LAYER=1 MTL_DEBUG_LAYER_VALIDATE_LOAD_ACTIONS=1
+# Consecutive passes on the same attachments share a render encoder (Kingdom Hearts II's effects), and draw the same with DM_VK_PASS_JOIN=0
+t_vk_pass_join: $(OBJ_DIR)/vk/t/t_vk_pass_join.m.o $(MTL_T_OBJ) $(NVN_MTL_OBJ)
+	clang $(CFLAGS) -fobjc-arc -o $@ $^ $(FW)
+.PHONY: check_t_vk_pass_join
+check_t_vk_pass_join: t_vk_pass_join
+	MTL_DEBUG_LAYER=1 ./t_vk_pass_join
+	MTL_DEBUG_LAYER=1 ./t_vk_pass_join --off
 # A Vulkan 1D image is a one-row 2D texture: drawn into, mipmapped, layered and depth, under the validation layer that aborts on each with a Metal 1D texture
 # Swap chain images are released once the presents that showed them are done, over more recreations than the window-texture list holds
 t_vk_swapchain_life: $(OBJ_DIR)/vk/t/t_vk_swapchain_life.m.o $(MTL_T_OBJ) $(NVN_MTL_OBJ)
@@ -1201,7 +1230,7 @@ check_t_vk_1d: RUN_ENV = MTL_DEBUG_LAYER=1
 t_vk_clear_int: $(OBJ_DIR)/vk/t/t_vk_clear_int.m.o $(MTL_T_OBJ) $(NVN_MTL_OBJ)
 	clang $(CFLAGS) -fobjc-arc -o $@ $^ $(FW)
 check_t_vk_clear_int: RUN_ENV = MTL_DEBUG_LAYER=1
-# Converted linear images (R4G4, B4G4R4A4, B5G6R5, B5G5R5A1) upload unconditionally on the first submit even when guest bytes match 0xA5, then skip unchanged submits
+# Converted linear images (R4G4, B4G4R4A4, B5G6R5, B5G5R5A1) upload unconditionally on the first submit even when guest bytes match 0xA5, then skip unchanged submits; memory freed before its images is not read
 t_vk_conv_upload: $(OBJ_DIR)/vk/t/t_vk_conv_upload.m.o $(MTL_T_OBJ) $(NVN_MTL_OBJ)
 	clang $(CFLAGS) -fobjc-arc -o $@ $^ $(FW)
 check_t_vk_conv_upload: RUN_ENV = MTL_DEBUG_LAYER=1

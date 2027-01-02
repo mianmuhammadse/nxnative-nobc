@@ -180,6 +180,8 @@ enum {
     GL_COMPRESSED_RGB8_ETC2, GL_COMPRESSED_SRGB8_ETC2, GL_COMPRESSED_RGB8_PUNCHTHROUGH_ALPHA1_ETC2, GL_COMPRESSED_SRGB8_PUNCHTHROUGH_ALPHA1_ETC2,
     GL_COMPRESSED_RGBA8_ETC2_EAC, GL_COMPRESSED_SRGB8_ALPHA8_ETC2_EAC,
     GL_COMPRESSED_RGBA_ASTC_4x4 = 0x93b0, GL_COMPRESSED_SRGB8_ALPHA8_ASTC_4x4 = 0x93d0,
+    GL_PROGRAM_BINARY_RETRIEVABLE_HINT = 0x8257, GL_PROGRAM_SEPARABLE = 0x8258,
+    GL_PROGRAM_BINARY_LENGTH = 0x8741, GL_NUM_PROGRAM_BINARY_FORMATS = 0x87fe, GL_PROGRAM_BINARY_FORMATS = 0x87ff,
     GL_DEPTH_STENCIL_ATTACHMENT = 0x821a,
     GL_BLEND_COLOR = 0x8005, GL_SAMPLE_MASK = 0x8e51, GL_MAX_SAMPLE_MASK_WORDS = 0x8e59,
     GL_QUERY_RESULT = 0x8866, GL_QUERY_RESULT_AVAILABLE, GL_SAMPLES_PASSED = 0x8914, GL_TIMESTAMP = 0x8e28,
@@ -608,7 +610,7 @@ typedef struct {
 typedef struct {
     uint32_t vf[16]; uint16_t stride[16]; uint8_t div[16];
     uint32_t cpf[NGL_COLORS], dpf, spf;
-    uint8_t mask[NGL_COLORS], blend, bsrc, bdst, bsa, bda, eqc, eqa, reserved;
+    uint8_t mask[NGL_COLORS], blend, bsrc[NGL_COLORS], bdst[NGL_COLORS], bsa[NGL_COLORS], bda[NGL_COLORS], eqc[NGL_COLORS], eqa[NGL_COLORS], reserved[3];
 } pkey_t;
 typedef struct { pkey_t k; void *pso; } pent_t;   // pso: a retained id<MTLRenderPipelineState>, NULL = failed
 // amap: the game's attribute index of each Metal vertex input (glBindAttribLocation before the link, else the input's own number, which glGetAttribLocation returns);
@@ -668,10 +670,10 @@ typedef struct {
     float clear_c[4], blend_c[4]; double clear_d; int clear_s;
     uint8_t cmask[NGL_COLORS], default_read;
     GLenum default_draw;
-    uint8_t dmask, depth, blend, cull, scissor, stencil, poffset, poffset_line, lines, srgb;   // lines: glPolygonMode GL_LINE
+    uint8_t dmask, depth, blend, cull, scissor, stencil, poffset, poffset_line, lines, srgb;   // blend: bit i per draw buffer; lines: glPolygonMode GL_LINE
     uint8_t clip[NCLIP];   // shader-written clipping distances enabled in this context
     GLenum clip_origin, clip_depth;   // glClipControl
-    GLenum dfunc, cull_face, front, bsrc, bdst, bsa, bda, eqc, eqa;
+    GLenum dfunc, cull_face, front, bsrc[NGL_COLORS], bdst[NGL_COLORS], bsa[NGL_COLORS], bda[NGL_COLORS], eqc[NGL_COLORS], eqa[NGL_COLORS];
     uint8_t sample_mask_on; GLbitfield sample_mask;
     uint8_t restart, restart_fixed; GLuint restart_index;
     stface_t st[2];   // [0] front faces, [1] back faces
@@ -683,7 +685,10 @@ typedef struct {
 } gl_state;
 #define GL_STATE_DEFAULT { .cmask = {0xf, 0xf, 0xf, 0xf, 0xf, 0xf, 0xf, 0xf}, .default_draw = GL_BACK, .default_read = 1, \
        .clip_origin = GL_LOWER_LEFT, .clip_depth = GL_NEGATIVE_ONE_TO_ONE, \
-       .dmask = 1, .dfunc = 0x201, .cull_face = GL_BACK, .front = GL_CCW, .bsrc = 1, .bdst = 0, .bsa = 1, .bda = 0, .eqc = GL_FUNC_ADD, .eqa = GL_FUNC_ADD, \
+       .dmask = 1, .dfunc = 0x201, .cull_face = GL_BACK, .front = GL_CCW, \
+       .bsrc = {1, 1, 1, 1, 1, 1, 1, 1}, .bsa = {1, 1, 1, 1, 1, 1, 1, 1}, \
+       .eqc = {GL_FUNC_ADD, GL_FUNC_ADD, GL_FUNC_ADD, GL_FUNC_ADD, GL_FUNC_ADD, GL_FUNC_ADD, GL_FUNC_ADD, GL_FUNC_ADD}, \
+       .eqa = {GL_FUNC_ADD, GL_FUNC_ADD, GL_FUNC_ADD, GL_FUNC_ADD, GL_FUNC_ADD, GL_FUNC_ADD, GL_FUNC_ADD, GL_FUNC_ADD}, \
        .st = {STFACE0, STFACE0}, .clear_d = 1, .unpack_align = 4, .pack_align = 4, \
        .swap_interval = 1, .psize = 1, .dfar = 1, .sample_mask = UINT32_MAX, \
        .va = {{0, 0, 0, 1}, {0, 0, 0, 1}, {0, 0, 0, 1}, {0, 0, 0, 1}, {0, 0, 0, 1}, {0, 0, 0, 1}, {0, 0, 0, 1}, {0, 0, 0, 1}, \
@@ -792,7 +797,9 @@ typedef struct { MTLPixelFormat pf; uint8_t bytes, bw, bh, kind; MTLTextureSwizz
 enum { F_RGBA8, F_BGRA8, F_SRGBA8, F_R8, F_RG8, F_L8, F_A8, F_LA8, F_RGBA16F, F_RGBA32F, F_R16F, F_RG16F, F_R32F, F_RG32F, F_RG11B10F, F_RGB10A2, F_RGBA16,
        F_D16, F_D32F, F_D32FS8, F_S8, F_BC1_RGB, F_BC1, F_BC2, F_BC3, F_BC1_SRGB, F_BC2_SRGB, F_BC3_SRGB, F_BC4, F_BC4S, F_BC5, F_BC5S, F_BC7, F_BC7_SRGB, F_BC6S, F_BC6U,
        F_ETC2_RGB8, F_ETC2_SRGB8, F_ETC2_RGB8A1, F_ETC2_SRGB8A1, F_EAC_RGBA8, F_EAC_SRGBA8, F_EAC_R11, F_EAC_R11S, F_EAC_RG11, F_EAC_RG11S,
-       F_ASTC4, F_ASTC4_SRGB, F_R16UI, F_RG32UI, F_RGBA32UI, F_RG16, F_N };
+       F_ASTC4x4, F_ASTC5x4, F_ASTC5x5, F_ASTC6x5, F_ASTC6x6, F_ASTC8x5, F_ASTC8x6, F_ASTC8x8, F_ASTC10x5, F_ASTC10x6, F_ASTC10x8, F_ASTC10x10, F_ASTC12x10, F_ASTC12x12,
+       F_ASTC4x4_SRGB, F_ASTC5x4_SRGB, F_ASTC5x5_SRGB, F_ASTC6x5_SRGB, F_ASTC6x6_SRGB, F_ASTC8x5_SRGB, F_ASTC8x6_SRGB, F_ASTC8x8_SRGB, F_ASTC10x5_SRGB, F_ASTC10x6_SRGB, F_ASTC10x8_SRGB, F_ASTC10x10_SRGB, F_ASTC12x10_SRGB, F_ASTC12x12_SRGB,
+       F_R16UI, F_RG32UI, F_RGBA32UI, F_RG16, F_N };
 static const fmt_t g_fmt[F_N] = {
     [F_RGBA8] = {MTLPixelFormatRGBA8Unorm, 4, 1, 1, K_COL, SW0, "RGBA8"}, [F_BGRA8] = {MTLPixelFormatBGRA8Unorm, 4, 1, 1, K_COL, SW0, "BGRA8"},
     [F_SRGBA8] = {MTLPixelFormatRGBA8Unorm_sRGB, 4, 1, 1, K_COL, SW0, "SRGB8_ALPHA8"},
@@ -821,7 +828,20 @@ static const fmt_t g_fmt[F_N] = {
     [F_EAC_RGBA8] = {MTLPixelFormatEAC_RGBA8, 16, 4, 4, K_BLOCK, SW0, "EAC RGBA8"}, [F_EAC_SRGBA8] = {MTLPixelFormatEAC_RGBA8_sRGB, 16, 4, 4, K_BLOCK, SW0, "EAC sRGBA8"},
     [F_EAC_R11] = {MTLPixelFormatEAC_R11Unorm, 8, 4, 4, K_BLOCK, SW0, "EAC R11"}, [F_EAC_R11S] = {MTLPixelFormatEAC_R11Snorm, 8, 4, 4, K_BLOCK, SW0, "EAC R11 signed"},
     [F_EAC_RG11] = {MTLPixelFormatEAC_RG11Unorm, 16, 4, 4, K_BLOCK, SW0, "EAC RG11"}, [F_EAC_RG11S] = {MTLPixelFormatEAC_RG11Snorm, 16, 4, 4, K_BLOCK, SW0, "EAC RG11 signed"},
-    [F_ASTC4] = {MTLPixelFormatASTC_4x4_LDR, 16, 4, 4, K_BLOCK, SW0, "ASTC 4x4"}, [F_ASTC4_SRGB] = {MTLPixelFormatASTC_4x4_sRGB, 16, 4, 4, K_BLOCK, SW0, "ASTC 4x4 sRGB"},
+    [F_ASTC4x4] = {MTLPixelFormatASTC_4x4_LDR, 16, 4, 4, K_BLOCK, SW0, "ASTC 4x4"}, [F_ASTC5x4] = {MTLPixelFormatASTC_5x4_LDR, 16, 5, 4, K_BLOCK, SW0, "ASTC 5x4"},
+    [F_ASTC5x5] = {MTLPixelFormatASTC_5x5_LDR, 16, 5, 5, K_BLOCK, SW0, "ASTC 5x5"}, [F_ASTC6x5] = {MTLPixelFormatASTC_6x5_LDR, 16, 6, 5, K_BLOCK, SW0, "ASTC 6x5"},
+    [F_ASTC6x6] = {MTLPixelFormatASTC_6x6_LDR, 16, 6, 6, K_BLOCK, SW0, "ASTC 6x6"}, [F_ASTC8x5] = {MTLPixelFormatASTC_8x5_LDR, 16, 8, 5, K_BLOCK, SW0, "ASTC 8x5"},
+    [F_ASTC8x6] = {MTLPixelFormatASTC_8x6_LDR, 16, 8, 6, K_BLOCK, SW0, "ASTC 8x6"}, [F_ASTC8x8] = {MTLPixelFormatASTC_8x8_LDR, 16, 8, 8, K_BLOCK, SW0, "ASTC 8x8"},
+    [F_ASTC10x5] = {MTLPixelFormatASTC_10x5_LDR, 16, 10, 5, K_BLOCK, SW0, "ASTC 10x5"}, [F_ASTC10x6] = {MTLPixelFormatASTC_10x6_LDR, 16, 10, 6, K_BLOCK, SW0, "ASTC 10x6"},
+    [F_ASTC10x8] = {MTLPixelFormatASTC_10x8_LDR, 16, 10, 8, K_BLOCK, SW0, "ASTC 10x8"}, [F_ASTC10x10] = {MTLPixelFormatASTC_10x10_LDR, 16, 10, 10, K_BLOCK, SW0, "ASTC 10x10"},
+    [F_ASTC12x10] = {MTLPixelFormatASTC_12x10_LDR, 16, 12, 10, K_BLOCK, SW0, "ASTC 12x10"}, [F_ASTC12x12] = {MTLPixelFormatASTC_12x12_LDR, 16, 12, 12, K_BLOCK, SW0, "ASTC 12x12"},
+    [F_ASTC4x4_SRGB] = {MTLPixelFormatASTC_4x4_sRGB, 16, 4, 4, K_BLOCK, SW0, "ASTC 4x4 sRGB"}, [F_ASTC5x4_SRGB] = {MTLPixelFormatASTC_5x4_sRGB, 16, 5, 4, K_BLOCK, SW0, "ASTC 5x4 sRGB"},
+    [F_ASTC5x5_SRGB] = {MTLPixelFormatASTC_5x5_sRGB, 16, 5, 5, K_BLOCK, SW0, "ASTC 5x5 sRGB"}, [F_ASTC6x5_SRGB] = {MTLPixelFormatASTC_6x5_sRGB, 16, 6, 5, K_BLOCK, SW0, "ASTC 6x5 sRGB"},
+    [F_ASTC6x6_SRGB] = {MTLPixelFormatASTC_6x6_sRGB, 16, 6, 6, K_BLOCK, SW0, "ASTC 6x6 sRGB"}, [F_ASTC8x5_SRGB] = {MTLPixelFormatASTC_8x5_sRGB, 16, 8, 5, K_BLOCK, SW0, "ASTC 8x5 sRGB"},
+    [F_ASTC8x6_SRGB] = {MTLPixelFormatASTC_8x6_sRGB, 16, 8, 6, K_BLOCK, SW0, "ASTC 8x6 sRGB"}, [F_ASTC8x8_SRGB] = {MTLPixelFormatASTC_8x8_sRGB, 16, 8, 8, K_BLOCK, SW0, "ASTC 8x8 sRGB"},
+    [F_ASTC10x5_SRGB] = {MTLPixelFormatASTC_10x5_sRGB, 16, 10, 5, K_BLOCK, SW0, "ASTC 10x5 sRGB"}, [F_ASTC10x6_SRGB] = {MTLPixelFormatASTC_10x6_sRGB, 16, 10, 6, K_BLOCK, SW0, "ASTC 10x6 sRGB"},
+    [F_ASTC10x8_SRGB] = {MTLPixelFormatASTC_10x8_sRGB, 16, 10, 8, K_BLOCK, SW0, "ASTC 10x8 sRGB"}, [F_ASTC10x10_SRGB] = {MTLPixelFormatASTC_10x10_sRGB, 16, 10, 10, K_BLOCK, SW0, "ASTC 10x10 sRGB"},
+    [F_ASTC12x10_SRGB] = {MTLPixelFormatASTC_12x10_sRGB, 16, 12, 10, K_BLOCK, SW0, "ASTC 12x10 sRGB"}, [F_ASTC12x12_SRGB] = {MTLPixelFormatASTC_12x12_sRGB, 16, 12, 12, K_BLOCK, SW0, "ASTC 12x12 sRGB"},
     [F_RG32UI] = {MTLPixelFormatRG32Uint, 8, 1, 1, K_COL, SW0, "RG32UI"}, [F_RGBA32UI] = {MTLPixelFormatRGBA32Uint, 16, 1, 1, K_COL, SW0, "RGBA32UI"},
     [F_R16UI] = {MTLPixelFormatR16Uint, 2, 1, 1, K_COL, SW0, "R16UI"},
 };
@@ -899,8 +919,10 @@ static int fmt_pick(GLint ifmt, GLenum format, GLenum type, int *cv) {
         case GL_COMPRESSED_SRGB8_PUNCHTHROUGH_ALPHA1_ETC2: return F_ETC2_SRGB8A1;
         case GL_COMPRESSED_RGBA8_ETC2_EAC: return F_EAC_RGBA8;
         case GL_COMPRESSED_SRGB8_ALPHA8_ETC2_EAC: return F_EAC_SRGBA8;
-        case GL_COMPRESSED_RGBA_ASTC_4x4: return F_ASTC4;
-        case GL_COMPRESSED_SRGB8_ALPHA8_ASTC_4x4: return F_ASTC4_SRGB;
+        case GL_COMPRESSED_RGBA_ASTC_4x4 ... GL_COMPRESSED_RGBA_ASTC_4x4 + 13:
+            return F_ASTC4x4 + (ifmt - GL_COMPRESSED_RGBA_ASTC_4x4);
+        case GL_COMPRESSED_SRGB8_ALPHA8_ASTC_4x4 ... GL_COMPRESSED_SRGB8_ALPHA8_ASTC_4x4 + 13:
+            return F_ASTC4x4_SRGB + (ifmt - GL_COMPRESSED_SRGB8_ALPHA8_ASTC_4x4);
     }
     return -1;
 }
@@ -1234,7 +1256,7 @@ static void tex_image(tex_t *t, GLenum target, GLint level, GLint ifmt, int f, u
     level_t *l = &t->pend[face][level]; lv_free(l);
     *l = (level_t){conv, pitch, pitch * fmt_rows(f, h) * depth, w, h, depth};
     int faces = t->target == GL_TEXTURE_CUBE_MAP ? 6 : 1, all = 1;
-    for (int k = 0; k < faces; k++) all &= faces == 1 || t->pend[k][level].data != NULL || (level == 0 && !conv);
+    for (int k = 0; k < faces; k++) all &= faces == 1 || t->pend[k][level].w || (level == 0 && !conv);   // w: given, with or without data
     if (all) t->defined |= 1 << level;
 }
 
@@ -1506,11 +1528,11 @@ static id<MTLRenderPipelineState> pso_get(prog_t *p, const pkey_t *k) {
             MTLRenderPipelineColorAttachmentDescriptor *ca = pd.colorAttachments[i];
             ca.pixelFormat = (MTLPixelFormat)k->cpf[i];
             ca.writeMask = p->fn[1] ? mtl_color_mask(k->mask[i]) : MTLColorWriteMaskNone;
-            if (k->blend && !color_is_uint(ca.pixelFormat)) {
+            if ((k->blend >> i & 1) && !color_is_uint(ca.pixelFormat)) {
                 ca.blendingEnabled = YES;
-                ca.sourceRGBBlendFactor = bf_of(bdecode(k->bsrc)); ca.destinationRGBBlendFactor = bf_of(bdecode(k->bdst));
-                ca.sourceAlphaBlendFactor = bf_of(bdecode(k->bsa)); ca.destinationAlphaBlendFactor = bf_of(bdecode(k->bda));
-                ca.rgbBlendOperation = (MTLBlendOperation)k->eqc; ca.alphaBlendOperation = (MTLBlendOperation)k->eqa;
+                ca.sourceRGBBlendFactor = bf_of(bdecode(k->bsrc[i])); ca.destinationRGBBlendFactor = bf_of(bdecode(k->bdst[i]));
+                ca.sourceAlphaBlendFactor = bf_of(bdecode(k->bsa[i])); ca.destinationAlphaBlendFactor = bf_of(bdecode(k->bda[i]));
+                ca.rgbBlendOperation = (MTLBlendOperation)k->eqc[i]; ca.alphaBlendOperation = (MTLBlendOperation)k->eqa[i];
             }
         }
         pd.depthAttachmentPixelFormat = (MTLPixelFormat)k->dpf; pd.stencilAttachmentPixelFormat = (MTLPixelFormat)k->spf;
@@ -1700,7 +1722,10 @@ static void enc_state(void) {
     if (S.stencil && ((int)(S.st[0].ref & 0xff) != E.sref[0] || (int)(S.st[1].ref & 0xff) != E.sref[1])) {
         E.sref[0] = S.st[0].ref & 0xff; E.sref[1] = S.st[1].ref & 0xff; [e setStencilFrontReferenceValue:E.sref[0] backReferenceValue:E.sref[1]];
     }
-    if (S.blend && (bcode(S.bsrc) >= 11 || bcode(S.bdst) >= 11 || bcode(S.bsa) >= 11 || bcode(S.bda) >= 11)) {
+    int need_bc = 0;
+    if (S.blend) for (int i = 0; i < NGL_COLORS; i++)
+        if ((S.blend >> i & 1) && P.cpf[i] && (bcode(S.bsrc[i]) >= 11 || bcode(S.bdst[i]) >= 11 || bcode(S.bsa[i]) >= 11 || bcode(S.bda[i]) >= 11)) { need_bc = 1; break; }
+    if (need_bc) {
         const float *c = S.blend_c;
         if (c[0] != E.blend_c[0] || c[1] != E.blend_c[1] || c[2] != E.blend_c[2] || c[3] != E.blend_c[3]) {
             memcpy(E.blend_c, c, sizeof E.blend_c);
@@ -1854,10 +1879,14 @@ static int draw_setup(void) {
         }
     }
     for (int i = 0; i < NGL_COLORS; i++) if (P.cpf[i]) {
-        k.cpf[i] = (uint32_t)P.cpf[i]; k.mask[i] = S.cmask[i]; k.blend = S.blend;
+        k.cpf[i] = (uint32_t)P.cpf[i]; k.mask[i] = S.cmask[i];
+        if ((S.blend >> i & 1) && !color_is_uint(P.cpf[i])) {
+            k.blend |= (uint8_t)(1u << i);
+            k.bsrc[i] = bcode(S.bsrc[i]); k.bdst[i] = bcode(S.bdst[i]); k.bsa[i] = bcode(S.bsa[i]); k.bda[i] = bcode(S.bda[i]);
+            k.eqc[i] = (uint8_t)beq_of(S.eqc[i]); k.eqa[i] = (uint8_t)beq_of(S.eqa[i]);
+        }
     }
     k.dpf = (uint32_t)P.dpf; k.spf = (uint32_t)P.spf;
-    if (k.blend) { k.bsrc = bcode(S.bsrc); k.bdst = bcode(S.bdst); k.bsa = bcode(S.bsa); k.bda = bcode(S.bda); k.eqc = beq_of(S.eqc); k.eqa = beq_of(S.eqa); }
     id<MTLRenderPipelineState> pso = pso_get(p, &k);
     if (!pso) { g_sk_pso++; return 0; }
     id<MTLRenderCommandEncoder> e = g_enc;
@@ -2124,13 +2153,14 @@ GLB(glClearBufferfv, void, GLenum buffer, GLint drawbuffer, const GLfloat *v) {
 // ---------- State ----------
 static uint8_t *cap_of(GLenum cap) {
     if (cap >= GL_CLIP_DISTANCE0 && cap < GL_CLIP_DISTANCE0 + NCLIP) return &S.clip[cap - GL_CLIP_DISTANCE0];
-    switch (cap) { case GL_DEPTH_TEST: return &S.depth; case GL_BLEND: return &S.blend; case GL_CULL_FACE: return &S.cull; case GL_SCISSOR_TEST: return &S.scissor;
+    switch (cap) { case GL_DEPTH_TEST: return &S.depth; case GL_CULL_FACE: return &S.cull; case GL_SCISSOR_TEST: return &S.scissor;
                    case GL_STENCIL_TEST: return &S.stencil; case GL_SAMPLE_MASK: return &S.sample_mask_on;
                    case 0x8f9d /* PRIMITIVE_RESTART */: return &S.restart; case 0x8d69 /* PRIMITIVE_RESTART_FIXED_INDEX */: return &S.restart_fixed;
                    case GL_POLYGON_OFFSET_FILL: return &S.poffset; case 0x2a02 /* POLYGON_OFFSET_LINE */: return &S.poffset_line; }
     return NULL;
 }
 static void cap_set(GLenum cap, int on) {
+    if (cap == GL_BLEND) { S.blend = on ? (uint8_t)((1u << NGL_COLORS) - 1) : 0; return; }
     uint8_t *c = cap_of(cap);
     if (c) { *c = on; return; }
     if (cap == GL_COLOR_TABLE) { S.color_table = on; return; }
@@ -2156,8 +2186,19 @@ static void cap_set(GLenum cap, int on) {
     for (int i = 0; i < n; i++) if (seen[i] == cap) return;
     if (n < 32) { seen[n++] = cap; GLOG("[RED] gl%s(%#x) not implemented", on ? "Enable" : "Disable", cap); }
 }
+static void cap_set_i(GLenum cap, GLuint index, int on, const char *fn) {
+    if (cap == GL_BLEND) {
+        if (index >= NGL_COLORS) { gl_error_at(GL_INVALID_VALUE, fn); return; }
+        if (on) S.blend |= (uint8_t)(1u << index); else S.blend &= (uint8_t)~(1u << index);
+        return;
+    }
+    RED1("%s(%#x, %u) not implemented", fn, cap, index);
+    gl_error_at(GL_INVALID_ENUM, fn);
+}
 GLB(glEnable, void, GLenum cap) { cap_set(cap, 1); }
 GLB(glDisable, void, GLenum cap) { cap_set(cap, 0); }
+GLB(glEnablei, void, GLenum cap, GLuint index) { cap_set_i(cap, index, 1, __func__); }
+GLB(glDisablei, void, GLenum cap, GLuint index) { cap_set_i(cap, index, 0, __func__); }
 GL(glPrimitiveRestartIndex, void, GLuint index) { S.restart_index = index; }
 static uint8_t color_mask(uint32_t r, uint32_t g, uint32_t b, uint32_t a) {
     return (r & 0xff ? 1 : 0) | (g & 0xff ? 2 : 0) | (b & 0xff ? 4 : 0) | (a & 0xff ? 8 : 0);
@@ -2169,10 +2210,22 @@ GL(glColorMaski, void, GLuint buf, uint32_t r, uint32_t g, uint32_t b, uint32_t 
 }
 GL(glDepthMask, void, uint32_t m) { S.dmask = (m & 0xff) != 0; }
 GL(glDepthFunc, void, GLenum f) { if (f >= GL_NEVER && f <= GL_NEVER + 7) S.dfunc = f; }
-GL(glBlendFunc, void, GLenum s, GLenum d) { S.bsrc = S.bsa = s; S.bdst = S.bda = d; }
-GL(glBlendFuncSeparate, void, GLenum sc, GLenum dc, GLenum sa, GLenum da) { S.bsrc = sc; S.bdst = dc; S.bsa = sa; S.bda = da; }
-GL(glBlendEquation, void, GLenum e) { S.eqc = S.eqa = e; }
-GL(glBlendEquationSeparate, void, GLenum c, GLenum a) { S.eqc = c; S.eqa = a; }
+GL(glBlendFunc, void, GLenum s, GLenum d) { for (int i = 0; i < NGL_COLORS; i++) { S.bsrc[i] = S.bsa[i] = s; S.bdst[i] = S.bda[i] = d; } }
+GL(glBlendFuncSeparate, void, GLenum sc, GLenum dc, GLenum sa, GLenum da) { for (int i = 0; i < NGL_COLORS; i++) { S.bsrc[i] = sc; S.bdst[i] = dc; S.bsa[i] = sa; S.bda[i] = da; } }
+static void blend_func_i(GLuint buf, GLenum sc, GLenum dc, GLenum sa, GLenum da, const char *fn) {
+    if (buf >= NGL_COLORS) { gl_error_at(GL_INVALID_VALUE, fn); return; }
+    S.bsrc[buf] = sc; S.bdst[buf] = dc; S.bsa[buf] = sa; S.bda[buf] = da;
+}
+GL(glBlendFunci, void, GLuint buf, GLenum s, GLenum d) { blend_func_i(buf, s, d, s, d, __func__); }
+GL(glBlendFuncSeparatei, void, GLuint buf, GLenum sc, GLenum dc, GLenum sa, GLenum da) { blend_func_i(buf, sc, dc, sa, da, __func__); }
+GL(glBlendEquation, void, GLenum e) { for (int i = 0; i < NGL_COLORS; i++) S.eqc[i] = S.eqa[i] = e; }
+GL(glBlendEquationSeparate, void, GLenum c, GLenum a) { for (int i = 0; i < NGL_COLORS; i++) { S.eqc[i] = c; S.eqa[i] = a; } }
+static void blend_eq_i(GLuint buf, GLenum c, GLenum a, const char *fn) {
+    if (buf >= NGL_COLORS) { gl_error_at(GL_INVALID_VALUE, fn); return; }
+    S.eqc[buf] = c; S.eqa[buf] = a;
+}
+GL(glBlendEquationi, void, GLuint buf, GLenum e) { blend_eq_i(buf, e, e, __func__); }
+GL(glBlendEquationSeparatei, void, GLuint buf, GLenum c, GLenum a) { blend_eq_i(buf, c, a, __func__); }
 GL(glBlendColor, void, GLfloat r, GLfloat g, GLfloat b, GLfloat a) {
     S.blend_c[0] = r; S.blend_c[1] = g; S.blend_c[2] = b; S.blend_c[3] = a;
 }
@@ -2391,6 +2444,7 @@ GL(glGetString, const char *, GLenum n) {
 GL(glGetStringi, const char *, GLenum n, GLuint i) { return n == GL_EXTENSIONS && i < (GLuint)NEXTS ? g_exts[i] : NULL; }
 GL(glMaxShaderCompilerThreadsARB, void, GLuint n) { (void)n; }   // ARB_parallel_shader_compile: shaders are built offline
 GL(glIsEnabled, uint32_t, GLenum cap) {
+    if (cap == GL_BLEND) return S.blend & 1;
     uint8_t *c = cap_of(cap);
     if (c) return *c;
     if (cap == GL_FRAMEBUFFER_SRGB) return S.srgb;
@@ -2398,6 +2452,15 @@ GL(glIsEnabled, uint32_t, GLenum cap) {
     if (cap == GL_TEXTURE_2D) return S.unit < 32 ? (F.tex2d >> S.unit & 1) : 0;
     if (cap == GL_ALPHA_TEST) return F.atest;
     RED1("glIsEnabled(%#x) not implemented (false)", cap);
+    return 0;
+}
+GL(glIsEnabledi, uint32_t, GLenum cap, GLuint index) {
+    if (cap == GL_BLEND) {
+        if (index >= NGL_COLORS) { gl_error(GL_INVALID_VALUE); return 0; }
+        return S.blend >> index & 1;
+    }
+    RED1("glIsEnabledi(%#x, %u) not implemented (false)", cap, index);
+    gl_error(GL_INVALID_ENUM);
     return 0;
 }
 static const uint8_t g_format_bits[F_N][6] = {
@@ -2427,12 +2490,29 @@ static GLint framebuffer_component_bits(unsigned component) {
     int format = attachment_format(a);
     return format >= 0 ? g_format_bits[format][component] : 0;
 }
+// Compressed formats supported by fmt_pick (BC1-7, RGTC, ETC2/EAC, and all 14 KHR_texture_compression_astc_ldr LDR/sRGB block sizes).
+static const GLint g_compressed_fmts[] = {
+    GL_COMPRESSED_RGB_S3TC_DXT1, GL_COMPRESSED_RGBA_S3TC_DXT1, GL_COMPRESSED_RGBA_S3TC_DXT3, GL_COMPRESSED_RGBA_S3TC_DXT5,
+    GL_COMPRESSED_SRGB_S3TC_DXT1, GL_COMPRESSED_SRGB_ALPHA_S3TC_DXT1, GL_COMPRESSED_SRGB_ALPHA_S3TC_DXT3, GL_COMPRESSED_SRGB_ALPHA_S3TC_DXT5,
+    GL_COMPRESSED_RED_RGTC1, GL_COMPRESSED_SIGNED_RED_RGTC1, GL_COMPRESSED_RG_RGTC2, GL_COMPRESSED_SIGNED_RG_RGTC2,
+    GL_COMPRESSED_RGBA_BPTC_UNORM, GL_COMPRESSED_SRGB_ALPHA_BPTC_UNORM, GL_COMPRESSED_RGB_BPTC_SIGNED_FLOAT, GL_COMPRESSED_RGB_BPTC_UNSIGNED_FLOAT,
+    GL_COMPRESSED_R11_EAC, GL_COMPRESSED_SIGNED_R11_EAC, GL_COMPRESSED_RG11_EAC, GL_COMPRESSED_SIGNED_RG11_EAC,
+    GL_COMPRESSED_RGB8_ETC2, GL_COMPRESSED_SRGB8_ETC2, GL_COMPRESSED_RGB8_PUNCHTHROUGH_ALPHA1_ETC2, GL_COMPRESSED_SRGB8_PUNCHTHROUGH_ALPHA1_ETC2,
+    GL_COMPRESSED_RGBA8_ETC2_EAC, GL_COMPRESSED_SRGB8_ALPHA8_ETC2_EAC,
+    GL_COMPRESSED_RGBA_ASTC_4x4, 0x93b1, 0x93b2, 0x93b3, 0x93b4, 0x93b5, 0x93b6, 0x93b7, 0x93b8, 0x93b9, 0x93ba, 0x93bb, 0x93bc, 0x93bd,
+    GL_COMPRESSED_SRGB8_ALPHA8_ASTC_4x4, 0x93d1, 0x93d2, 0x93d3, 0x93d4, 0x93d5, 0x93d6, 0x93d7, 0x93d8, 0x93d9, 0x93da, 0x93db, 0x93dc, 0x93dd,
+};
+#define NCOMPRESSED_FMTS (int)(sizeof g_compressed_fmts / sizeof *g_compressed_fmts)
+
 GL(glGetIntegerv, void, GLenum p, GLint *v) {
+    if (!v) return;
     switch (p) {
         case GL_NUM_EXTENSIONS: *v = NEXTS; return;
         case GL_SHADER_COMPILER: *v = 1; return;   // GLSL sources are translated to Metal
-        case GL_NUM_SHADER_BINARY_FORMATS: *v = 0; return;
-        case GL_SHADER_BINARY_FORMATS: return;   // the list is empty
+        case GL_NUM_SHADER_BINARY_FORMATS: case GL_NUM_PROGRAM_BINARY_FORMATS: *v = 0; return;
+        case GL_SHADER_BINARY_FORMATS: case GL_PROGRAM_BINARY_FORMATS: return;   // the list is empty
+        case 0x86a2 /* NUM_COMPRESSED_TEXTURE_FORMATS */: *v = NCOMPRESSED_FMTS; return;
+        case 0x86a3 /* COMPRESSED_TEXTURE_FORMATS */: memcpy(v, g_compressed_fmts, sizeof g_compressed_fmts); return;
         case 0xd52: case 0xd53: case 0xd54: case 0xd55: case 0xd56: case 0xd57:
             *v = framebuffer_component_bits(p - 0xd52); return;   // RED_BITS through STENCIL_BITS
         case GL_MAJOR_VERSION: *v = g_ctx_es ? g_ctx_es->major : 4; return;
@@ -2459,6 +2539,8 @@ GL(glGetIntegerv, void, GLenum p, GLint *v) {
         case GL_MAX_TEXTURE_IMAGE_UNITS: *v = 32; return;
         case 0x8b4c: *v = 16; return;   // MAX_VERTEX_TEXTURE_IMAGE_UNITS: the slots a translated shader's table can name (gl_shaders.py)
         case 0x8871: *v = 8; return;   // MAX_TEXTURE_COORDS: the compatibility profile's texture coordinate sets
+        case 0x8a2b: case 0x8a2c: case 0x8a2d: *v = 16; return;   // MAX_VERTEX / GEOMETRY / FRAGMENT_UNIFORM_BLOCKS
+        case 0x8a2e: *v = NUBO; return;   // MAX_COMBINED_UNIFORM_BLOCKS
         case 0x8a2f: *v = NUBO; return;   // MAX_UNIFORM_BUFFER_BINDINGS
         case 0x8a30: *v = 65536; return;   // MAX_UNIFORM_BLOCK_SIZE
         case 0x8a34: *v = 256; return;   // UNIFORM_BUFFER_OFFSET_ALIGNMENT, as NVIDIA's driver reports it
@@ -2478,12 +2560,12 @@ GL(glGetIntegerv, void, GLenum p, GLint *v) {
         case GL_CLIP_ORIGIN: *v = (GLint)S.clip_origin; return;
         case GL_CLIP_DEPTH_MODE: *v = (GLint)S.clip_depth; return;
         // The blend, depth and stencil state the draws are built with; the BACK queries read the back faces' stencil state (S.st[1])
-        case 0x80c9: case 0x0be1: *v = (GLint)S.bsrc; return;   // BLEND_SRC_RGB, and the compatibility profile's BLEND_SRC
-        case 0x80c8: case 0x0be0: *v = (GLint)S.bdst; return;   // BLEND_DST_RGB, BLEND_DST
-        case 0x80cb: *v = (GLint)S.bsa; return;   // BLEND_SRC_ALPHA
-        case 0x80ca: *v = (GLint)S.bda; return;   // BLEND_DST_ALPHA
-        case 0x8009: *v = (GLint)S.eqc; return;   // BLEND_EQUATION_RGB (BLEND_EQUATION)
-        case 0x883d: *v = (GLint)S.eqa; return;   // BLEND_EQUATION_ALPHA
+        case 0x80c9: case 0x0be1: *v = (GLint)S.bsrc[0]; return;   // BLEND_SRC_RGB, and the compatibility profile's BLEND_SRC
+        case 0x80c8: case 0x0be0: *v = (GLint)S.bdst[0]; return;   // BLEND_DST_RGB, BLEND_DST
+        case 0x80cb: *v = (GLint)S.bsa[0]; return;   // BLEND_SRC_ALPHA
+        case 0x80ca: *v = (GLint)S.bda[0]; return;   // BLEND_DST_ALPHA
+        case 0x8009: *v = (GLint)S.eqc[0]; return;   // BLEND_EQUATION_RGB (BLEND_EQUATION)
+        case 0x883d: *v = (GLint)S.eqa[0]; return;   // BLEND_EQUATION_ALPHA
         case 0x0b74: *v = (GLint)S.dfunc; return;   // DEPTH_FUNC
         case 0x0b92: case 0x8800: *v = (GLint)S.st[p != 0x0b92].func; return;    // STENCIL_FUNC, STENCIL_BACK_FUNC
         case 0x0b93: case 0x8ca4: *v = (GLint)S.st[p != 0x0b93].mask; return;    // STENCIL_VALUE_MASK, STENCIL_BACK_VALUE_MASK
@@ -2520,25 +2602,39 @@ GL(glGetIntegerv, void, GLenum p, GLint *v) {
     static GLenum seen[32]; static int n;
     int known = 0; for (int i = 0; i < n; i++) known |= seen[i] == p;
     if (!known && n < 32) { seen[n++] = p; GLOG("[RED] glGetIntegerv(%#x) not implemented (0)", p); }
-    *v = 0;
+    if (v) *v = 0;
 }
 GL(glGetIntegeri_v, void, GLenum target, GLuint index, GLint *v) {
     switch (target) {
         case 0x8a28:   // GL_UNIFORM_BUFFER_BINDING
             if (index >= NUBO) { gl_error(GL_INVALID_VALUE); return; }
-            *v = (GLint)S.ubo[index].buf.name; return;
+            if (v) *v = (GLint)S.ubo[index].buf.name;
+            return;
         case 0x8a29:   // GL_UNIFORM_BUFFER_START
             if (index >= NUBO) { gl_error(GL_INVALID_VALUE); return; }
-            *v = (GLint)S.ubo[index].off; return;
+            if (v) *v = (GLint)S.ubo[index].off;
+            return;
         case 0x8a2a:   // GL_UNIFORM_BUFFER_SIZE
             if (index >= NUBO) { gl_error(GL_INVALID_VALUE); return; }
-            *v = (GLint)S.ubo[index].size; return;
+            if (v) *v = (GLint)S.ubo[index].size;
+            return;
+        case 0x80c9: case 0x0be1: if (index >= NGL_COLORS) { gl_error(GL_INVALID_VALUE); return; } if (v) *v = (GLint)S.bsrc[index]; return;
+        case 0x80c8: case 0x0be0: if (index >= NGL_COLORS) { gl_error(GL_INVALID_VALUE); return; } if (v) *v = (GLint)S.bdst[index]; return;
+        case 0x80cb: if (index >= NGL_COLORS) { gl_error(GL_INVALID_VALUE); return; } if (v) *v = (GLint)S.bsa[index]; return;
+        case 0x80ca: if (index >= NGL_COLORS) { gl_error(GL_INVALID_VALUE); return; } if (v) *v = (GLint)S.bda[index]; return;
+        case 0x8009: if (index >= NGL_COLORS) { gl_error(GL_INVALID_VALUE); return; } if (v) *v = (GLint)S.eqc[index]; return;
+        case 0x883d: if (index >= NGL_COLORS) { gl_error(GL_INVALID_VALUE); return; } if (v) *v = (GLint)S.eqa[index]; return;
     }
     RED1("glGetIntegeri_v(%#x, %u) not implemented", target, index); gl_error(GL_INVALID_ENUM);
 }
 GL(glGetBooleanv, void, GLenum p, uint8_t *v) {
+    if (!v) return;
     switch (p) {
-        case GL_SHADER_BINARY_FORMATS: return;
+        case GL_SHADER_BINARY_FORMATS: case GL_PROGRAM_BINARY_FORMATS: return;
+        case 0x86a3 /* COMPRESSED_TEXTURE_FORMATS */:
+            for (int i = 0; i < NCOMPRESSED_FMTS; i++) v[i] = g_compressed_fmts[i] != 0;
+            return;
+        case GL_BLEND: *v = S.blend & 1; return;
         case 0x0b72: *v = S.dmask; return;   // DEPTH_WRITEMASK
         case 0x0c23: for (int i = 0; i < 4; i++) v[i] = S.cmask[0] >> i & 1; return;   // COLOR_WRITEMASK
         case GL_FRAMEBUFFER_SRGB: *v = S.srgb; return;
@@ -2546,10 +2642,27 @@ GL(glGetBooleanv, void, GLenum p, uint8_t *v) {
     uint8_t *c = cap_of(p); if (c) { *v = *c; return; }
     GLint iv[4] = {0}; h_glGetIntegerv(p, iv); *v = iv[0] != 0;
 }
+GL(glGetBooleani_v, void, GLenum target, GLuint index, uint8_t *v) {
+    if (target == GL_BLEND) {
+        if (index >= NGL_COLORS) { gl_error(GL_INVALID_VALUE); return; }
+        if (v) *v = S.blend >> index & 1;
+        return;
+    }
+    if (target == 0x0c23 /* COLOR_WRITEMASK */) {
+        if (index >= NGL_COLORS) { gl_error(GL_INVALID_VALUE); return; }
+        if (v) for (int i = 0; i < 4; i++) v[i] = S.cmask[index] >> i & 1;
+        return;
+    }
+    RED1("glGetBooleani_v(%#x, %u) not implemented", target, index); gl_error(GL_INVALID_ENUM);
+}
 GL(glGetFloatv, void, GLenum p, GLfloat *v) {
+    if (!v) return;
     switch (p) {
-        case GL_NUM_SHADER_BINARY_FORMATS: *v = 0; return;
-        case GL_SHADER_BINARY_FORMATS: return;
+        case GL_NUM_SHADER_BINARY_FORMATS: case GL_NUM_PROGRAM_BINARY_FORMATS: *v = 0; return;
+        case GL_SHADER_BINARY_FORMATS: case GL_PROGRAM_BINARY_FORMATS: return;
+        case 0x86a3 /* COMPRESSED_TEXTURE_FORMATS */:
+            for (int i = 0; i < NCOMPRESSED_FMTS; i++) v[i] = (GLfloat)g_compressed_fmts[i];
+            return;
         case 0x0b70: v[0] = S.dnear; v[1] = S.dfar; return;   // DEPTH_RANGE
         case GL_MAX_TEXTURE_LOD_BIAS: *v = 15; return;
         case GL_MAX_TEXTURE_MAX_ANISOTROPY: *v = 16; return;
@@ -3258,7 +3371,7 @@ static int sub_cv(int f, GLenum format, GLenum type) {
     return type == GL_UNSIGNED_SHORT_5_6_5 ? CV_565 : type == GL_UNSIGNED_SHORT_4_4_4_4 ? CV_4444 : type == GL_UNSIGNED_SHORT_5_5_5_1 ? CV_5551 :
            format == GL_RGB ? CV_RGB8 : format == GL_COLOR_INDEX ? CV_INDEX : CV_COPY;
 }
-// With GL_PIXEL_UNPACK_BUFFER bound, an upload's pointer is a byte offset into it.
+// With GL_PIXEL_UNPACK_BUFFER bound, an upload's pointer is a byte offset into it. The CPU reads the bytes here, so it waits for what the GPU still has to write there (glReadPixels)
 static int unpack_resolve(const void *p, size_t need, const void **out) {
     if (!S.unpack_buf.obj) { *out = p; return 1; }
     buf_t *b = S.unpack_buf.obj;
@@ -3269,6 +3382,7 @@ static int unpack_resolve(const void *p, size_t need, const void **out) {
         gl_error(GL_INVALID_OPERATION);
         return 0;
     }
+    if (need && b->write_use > atomic_load(&g_done) && !buf_wait_gpu(b, "texture upload", GL_PIXEL_UNPACK_BUFFER, (GLintptr)off, (GLsizeiptr)need)) return 0;
     *out = (const uint8_t *)b->mb.contents + off;
     return 1;
 }
@@ -3667,14 +3781,19 @@ static void tex_generate_mipmap(tex_t *t) {
     tex_clear_flush(t);
     if ((!t->made && !tex_make(t, 0)) || !t->tex) return;
     if (g_fmt[t->fmt].kind != K_COL) { RED1("glGenerateMipmap of a %s texture not implemented", g_fmt[t->fmt].name); return; }
+    if (t->levels == 1 && (t->slevels || umax(umax(t->w, t->h), t->target == GL_TEXTURE_3D ? t->d : 1) <= 1)) return;
     id<MTLCommandBuffer> cb;
     if (t->use >= g_serial) { pass_end(); cb = cb_get(); } else { cb = [g_q commandBuffer]; cb.label = @"gl mipmaps"; }
     id<MTLBlitCommandEncoder> b = [cb blitCommandEncoder];
-    if (t->levels == 1 && umax(t->w, t->h) > 1) {
+    if (t->levels == 1) {
+        // slevels asks tex_make for every level; clear it again so the texture stays mutable (glTexStorage textures returned above)
         id<MTLTexture> old = t->tex; t->made = 0; t->tex = nil; t->defined = 0; t->slevels = MAXLV;
         tex_make(t, old.storageMode == MTLStorageModePrivate);
+        t->slevels = 0;
         if (!t->tex) { [b endEncoding]; return; }
-        for (int f = 0; f < tex_faces(t); f++) [b copyFromTexture:old sourceSlice:f sourceLevel:0 toTexture:t->tex destinationSlice:f destinationLevel:0 sliceCount:1 levelCount:1];
+        t->defined = (1 << t->levels) - 1;
+        [b copyFromTexture:old sourceSlice:0 sourceLevel:0 toTexture:t->tex destinationSlice:0 destinationLevel:0
+                sliceCount:t->target == GL_TEXTURE_2D_ARRAY ? t->d : (uint32_t)tex_faces(t) levelCount:1];
         t->gen++;
     }
     if (t->levels > 1) [b generateMipmapsForTexture:t->tex];
@@ -4235,7 +4354,7 @@ static void readpix_impl(const readpix_args *a) {
             if (!t || (!t->made && !tex_make(t, 0))) return;
             lv = a->level; sl = cube ? (int)(a->target - GL_TEXTURE_CUBE_MAP_POSITIVE_X) : 0;
             if (lv < 0 || lv >= t->levels) { gl_error(GL_INVALID_VALUE); return; }
-            src = t->tex;
+            src = t->tex; t->use = g_serial;   // a copy into a pixel buffer runs with the frame: an upload after it goes behind it
             tex.w = (GLsizei)umax(1, t->w >> lv); tex.h = (GLsizei)umax(1, t->h >> lv);
             a = &tex;
         }
@@ -4573,6 +4692,27 @@ static void prog_clear(prog_t *p) {
     free(p->ub[0]); free(p->ub[1]); p->ub[0] = p->ub[1] = NULL; p->fn[0] = p->fn[1] = p->no_depth = nil; p->linked = 0;
     for (int st = 0; st < 2; st++) { p->ae[st] = nil; p->ub_buf[st] = nil; p->ub_serial[st] = p->ub_written_gen[st] = 0; }
 }
+// OpenGL 4.1 / ES 3.0 program binary entry points exist even when GL_NUM_PROGRAM_BINARY_FORMATS is 0 so callers fall back to GLSL source.
+GL(glGetProgramBinary, void, GLuint pr, GLsizei cap, GLsizei *len, GLenum *fmt, void *bin) {
+    (void)len; (void)fmt; (void)bin;
+    if (!SP_CHECK(pr, 1)) return;
+    gl_error(cap < 0 ? GL_INVALID_VALUE : GL_INVALID_OPERATION);
+}
+GL(glProgramBinary, void, GLuint pr, GLenum fmt, const void *bin, GLsizei len) {
+    (void)fmt; (void)bin;
+    if (!SP_CHECK(pr, 1)) return;
+    gl_error(len < 0 ? GL_INVALID_VALUE : GL_INVALID_ENUM);
+}
+GL(glProgramParameteri, void, GLuint pr, GLenum pname, GLint val) {
+    if (!SP_CHECK(pr, 1)) return;
+    if (pname == GL_PROGRAM_BINARY_RETRIEVABLE_HINT) { if (val != 0 && val != 1) gl_error(GL_INVALID_VALUE); return; }
+    if (pname == GL_PROGRAM_SEPARABLE) {
+        if (val != 0 && val != 1) { gl_error(GL_INVALID_VALUE); return; }
+        if (val) RED1("glProgramParameteri(GL_PROGRAM_SEPARABLE, 1) not implemented");
+        return;
+    }
+    gl_error(GL_INVALID_ENUM);
+}
 // Uniforms are merged by name over both stages, as GL links them; locations are consecutive integers starting at 1 (uni_loc, uni_of)
 GLB(glLinkProgram, void, GLuint pr) {
     static uint32_t serials;
@@ -4732,6 +4872,7 @@ GL(glGetProgramiv, void, GLuint pr, GLenum p, GLint *v) {
             return;
         }
         case GL_DELETE_STATUS: *v = x->deleted; return;
+        case GL_PROGRAM_BINARY_LENGTH: *v = 0; return;
     }
     RED1("glGetProgramiv(%#x) not implemented", p); *v = 0;
 }

@@ -46,8 +46,9 @@ __attribute__((weak)) void dm_log(const char *fmt, ...) {
 #define LOG(...) dm_log("[dm] " __VA_ARGS__)
 #define die(...) do { LOG("FATAL " __VA_ARGS__); abort(); } while (0)
 
-#define DM_SWITCH_ALIAS  UINT64_C(0x1000000000)   // a Switch's alias region: 64 GB
-#define DM_SWITCH2_ALIAS UINT64_C(0x2000000000)   // a Switch 2's alias region on Mac: 128 GB (holds two 60 GB reservations, e.g. Xenoblade Chronicles 2 Switch 2 Edition)
+#define DM_SWITCH_ALIAS    UINT64_C(0x1000000000)   // a Switch's alias region: 64 GB
+#define DM_SWITCH_ALIAS_36 UINT64_C(0x100000000)    // a 36-bit (SDK 0) Switch process's alias region: 4 GB
+#define DM_SWITCH2_ALIAS   UINT64_C(0x2000000000)   // a Switch 2's alias region on Mac: 128 GB (holds two 60 GB reservations, e.g. Xenoblade Chronicles 2 Switch 2 Edition)
 #define DM_SWITCH_STACK  UINT64_C(0x80000000)     // a Switch's stack region: 2 GB
 // The baseline alias region this run gets: on the Mac, at least the console's alias region (64 GB for Switch 1, 128 GB for Switch 2 when ounce is set);
 // on an iPhone, the profile's mem_alias (which mem_init_once may probe-expand for virtual-address-memory profiles when DM_ALIAS_SIZE is unset and large VA is available); or DM_ALIAS_SIZE when set.
@@ -126,6 +127,7 @@ typedef struct {
     uint64_t fps_interval_u8;   // live frame interval byte in main's writable data (fps_target.py); 0 = none
     uint64_t fps_mode_u8;       // live 0/1/2 (30/60/120 fps) mode enum byte in main's writable data (Katana, fps_target.py); 0 = none
     uint64_t fps_mode_i32;      // live 1/2/3 (30/60/120 fps) mode enum int32 in main's writable data (Katana 20-byte FPS table, fps_target.py); 0 = none
+    uint64_t dragon_fps_mode;   // live 1/2/3/4 (120/90/60/30 fps) mode enum uint32 in main's writable data (Dragon Engine, fps_target.py); 0 = none
     uint64_t fromsoft_flipper_table;   // FromSoftware CSFlipper target frame-time table in main's rodata (fps_target.py); 0 = none
     uint32_t fromsoft_flipper_count;
     uint64_t nlg_limit_ms;     // Next Level Games' 33.333 ms frame-limiter target float in main's rodata (fps_target.py); 0 = none
@@ -260,6 +262,7 @@ void guest_clock_freeze_for(int reason, int on);   // Freeze by reason (hle_os.c
 void guest_clock_read_wait(void);     // A guest read of the system counter: counts it in dm_clock_reads and waits during suspension or preparation
 void guest_clock_wait(void);          // The wait alone, for a 32-bit game's counter read, which is not counted (hle_arm32.c)
 void dm_clock_poll(uint64_t site, const uint64_t *regs);   // Tight clock-polling spin loop back-off (hle_thread.c)
+void dm_mq_poll(const void *q, uint64_t lr, int got);     // Tight empty TryReceive[Light]MessageQueue poll back-off (hle_thread.c)
 void guest_applet_wait(void);         // Before returning from a guest SVC or spin-wait gate (AlwaysSuspend applet or Mac focus pause)
 extern __thread uint64_t dm_clock_reads;   // the calling thread's guest reads of the system counter (hle_os.c; thr_yield tells clock waits by them)
 extern __thread uint64_t dm_clock_ticks[4];   // last four guest_ticks() values returned on this thread (hle_os.c; thr_yield masks live tick registers)
@@ -308,7 +311,7 @@ void (*dm_res_report_cb(void))(uint32_t tick, const char *why);   // Get the reg
 void dm_guest_write_prepare(void *addr, size_t len);
 int dm_guest_as_contains(uintptr_t a);   // hle_svc.c: the address lies in the reserved guest address block
 void dm_guest_regions(uint64_t *as, uint64_t *as_n, uint64_t *stack, uint64_t *stack_n);   // hle_svc.c: guest AS and stack region bounds
-uint64_t dm_guest_as_resolve_36(uint64_t a36, uint64_t size);   // hle_svc.c: restore bits 36+ of an SDK 0 truncated guest address from backed guest memory
+int dm_guest_as_resolve_36(uint64_t a36, uint64_t size, uint64_t *out);   // hle_svc.c: restore bits 36+ of an SDK 0 truncated guest address (1 unique, 0 none, -1 ambiguous)
 int dm_stack_region_matches(uint64_t start, uint64_t end);   // hle_svc.c: [start, end) is the guest stack region
 uint64_t dm_stack_alloc(size_t size, size_t align, size_t align_offset, size_t guard_size);   // hle_svc.c: deterministic placement in the guest stack region (0 when none fits)
 // hle_exl.c: exlaunch code plugins (a mod's exefs/subsdk<N>). The process handle GetInfo 65001 answers; the stand-in rtld below the modules and its QueryMemory regions;
